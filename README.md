@@ -159,6 +159,11 @@ documentation ranges and private 172.16.0.0/24. The API listens on 127.0.0.1 onl
 | `cannot reach postgresql` warning | `cd lab && docker compose up -d db`; NetGuard falls back to `netguard.db` (SQLite) meanwhile |
 | blocks stay after a crash | `sudo iptables -F NETGUARD` or `sudo lab/teardown_host.sh` |
 
+## Contributing
+
+`main` is protected: every change goes through a pull request that must pass CI and be approved
+by the maintainer before it is merged. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [MIT](LICENSE) © 2026 Arslan Tariq
