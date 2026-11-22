@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "NetGuard: a small, readable Network Intrusion Detection & Prevention System (CS2006 CN Lab, Group 7)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = [
     "scapy>=2.5",
     "fastapi>=0.110",

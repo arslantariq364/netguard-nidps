@@ -158,3 +158,7 @@ documentation ranges and private 172.16.0.0/24. The API listens on 127.0.0.1 onl
 | dashboard shows `firewall dry-run` | NetGuard was not started with `sudo`, so blocks are only printed |
 | `cannot reach postgresql` warning | `cd lab && docker compose up -d db`; NetGuard falls back to `netguard.db` (SQLite) meanwhile |
 | blocks stay after a crash | `sudo iptables -F NETGUARD` or `sudo lab/teardown_host.sh` |
+
+## License
+
+[MIT](LICENSE) © 2026 Arslan Tariq
