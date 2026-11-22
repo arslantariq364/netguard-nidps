@@ -1,0 +1,121 @@
+from netguard.models import Alert, Severity
+from netguard.respond.acl import AclGenerator
+from netguard.respond.firewall import DryRunBackend, Firewall
+from netguard.respond.responder import Responder
+from netguard.respond.risk import RiskTracker
+
+
+def alert(ts=100.0, sev=Severity.HIGH, key="ip:198.51.100.50", src="198.51.100.50"):
+    return Alert(ts=ts, rule_id="portscan", attack="Port Scan", layer="L4", severity=sev, src_ip=src,
+                 dst_ip="172.16.0.66", evidence="test", block_key=key)
+
+
+def make(cfg):
+    fw = Firewall(DryRunBackend())
+    return Responder(cfg, fw), fw
+
+
+# ---- risk score -------------------------------------------------------------------------------
+def test_risk_adds_and_caps():
+    r = RiskTracker(decay_per_minute=5)
+    assert r.add("k", 40, 0) == 40
+    assert r.add("k", 40, 0) == 80
+    assert r.add("k", 40, 0) == 100
+
+
+def test_risk_decays_5_per_minute():
+    r = RiskTracker(decay_per_minute=5)
+    r.add("k", 40, 0)
+    assert r.get("k", 60) == 35
+    assert r.get("k", 600) == 0
+
+
+def test_top_drops_zero_scores():
+    r = RiskTracker(5)
+    r.add("a", 10, 0)
+    r.add("b", 40, 0)
+    assert [x["key"] for x in r.top(120)] == ["b"]  # a: 10 - 2 min x 5 = 0
+
+
+# ---- responder ----------------------------------------------------------------------------------
+def test_two_high_alerts_block(cfg):
+    resp, fw = make(cfg)
+    d1 = resp.handle(alert(ts=100.0))
+    assert d1.alert.risk_score == 40 and d1.alert.action == "ALERT" and d1.block is None
+    d2 = resp.handle(alert(ts=101.0))
+    assert d2.alert.risk_score == 80 and d2.block is not None
+    assert d2.alert.action.startswith("BLOCKED")
+    assert d2.alert.cisco_acl == "deny ip host 198.51.100.50 any"
+    assert fw.backend.commands[-1] == ["iptables", "-I", "NETGUARD", "1", "-s", "198.51.100.50", "-j", "DROP"]
+
+
+def test_low_alert_only_logged(cfg):
+    resp, _ = make(cfg)
+    assert resp.handle(alert(sev=Severity.LOW)).alert.action == "LOGGED"
+
+
+def test_blocked_attacker_alerts_are_suppressed(cfg):
+    resp, _ = make(cfg)
+    resp.handle(alert(ts=1))
+    resp.handle(alert(ts=2))
+    assert resp.handle(alert(ts=3)).alert is None
+    assert resp.blocked_hits == 1
+
+
+def test_whitelisted_host_never_blocked(cfg):
+    resp, fw = make(cfg)
+    for t in range(3):
+        d = resp.handle(alert(ts=t, key="ip:172.16.0.66", src="172.16.0.66"))
+    assert d.block is None and "whitelisted" in d.alert.action
+    assert fw.blocks == {}
+
+
+def test_mac_block_uses_mac_match(cfg):
+    resp, fw = make(cfg)
+    resp.handle(alert(ts=1, key="mac:02:42:ac:10:00:14", src=None))
+    d = resp.handle(alert(ts=2, key="mac:02:42:ac:10:00:14", src=None))
+    assert d.block and d.alert.cisco_acl is None
+    assert fw.backend.commands[-1][-6:] == ["-m", "mac", "--mac-source", "02:42:ac:10:00:14", "-j", "DROP"]
+
+
+def test_internal_host_gets_no_edge_acl(cfg):
+    resp, _ = make(cfg)
+    resp.handle(alert(ts=1, key="ip:172.16.0.10", src="172.16.0.10"))
+    d = resp.handle(alert(ts=2, key="ip:172.16.0.10", src="172.16.0.10"))
+    assert d.block and d.alert.cisco_acl is None
+
+
+# ---- firewall -------------------------------------------------------------------------------------
+def test_firewall_setup_and_teardown_commands():
+    fw = Firewall(DryRunBackend(), "NETGUARD", ["DOCKER-USER"])
+    fw.setup()
+    assert ["iptables", "-I", "DOCKER-USER", "1", "-j", "NETGUARD"] in fw.backend.commands
+    fw.teardown()
+    assert fw.backend.commands[-1] == ["iptables", "-X", "NETGUARD"]
+
+
+def test_firewall_expiry_and_unblock():
+    fw = Firewall(DryRunBackend())
+    fw.block("ip:1.2.3.4", "test", now=0, ttl=600)
+    assert fw.block("ip:1.2.3.4", "again", now=1, ttl=600) is None  # no duplicate rule
+    assert fw.expired(599) == [] and fw.expired(600) == ["ip:1.2.3.4"]
+    assert fw.unblock("ip:1.2.3.4") is not None
+    assert fw.backend.commands[-1] == ["iptables", "-D", "NETGUARD", "-s", "1.2.3.4", "-j", "DROP"]
+    assert fw.unblock("ip:1.2.3.4") is None
+
+
+# ---- Cisco ACL ---------------------------------------------------------------------------------------
+def test_acl_denies_before_permit_for_every_attacker():
+    text = AclGenerator().full_config([("198.51.100.50", "scan"), ("198.51.100.77", "flood")])
+    lines = [line.strip() for line in text.splitlines()]
+    permit = lines.index("permit ip any any")
+    assert lines.index("deny ip host 198.51.100.50 any") < permit
+    assert lines.index("deny ip host 198.51.100.77 any") < permit
+    assert lines.index("no ip access-list extended NETGUARD-BLOCK") < lines.index("ip access-list extended NETGUARD-BLOCK")
+    assert "ip access-group NETGUARD-BLOCK in" in lines
+
+
+def test_acl_skips_internal_hosts():
+    text = AclGenerator().full_config([("172.16.0.10", "dns tunnel")])
+    assert "deny ip host 172.16.0.10 any" not in text
+    assert "internal 172.16.0.10" in text
