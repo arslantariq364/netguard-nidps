@@ -33,7 +33,7 @@ SEVERITY_COLOUR = {"LOW": "\033[36m", "MEDIUM": "\033[33m", "HIGH": "\033[31m", 
 class NetGuard:
     def __init__(self, cfg: Config, firewall: Firewall, db: Database | None = None,
                  arp_static: dict[str, str] | None = None, mode: str = "live",
-                 print_alerts: bool = True) -> None:
+                 print_alerts: bool = True, show_packets: bool = False) -> None:
         self.cfg = cfg
         self.mode = mode
         self.firewall = firewall
@@ -48,6 +48,7 @@ class NetGuard:
         self.recent_alerts: deque[dict[str, Any]] = deque(maxlen=500)
         self.ifaces = {i.name: i for i in cfg.interfaces}
         self.print_alerts = print_alerts
+        self.show_packets = show_packets  # print every decoded packet (to see capture working)
         self.started = time.time()
         self.alert_count = 0
         self.ingress_skipped = 0
@@ -58,8 +59,13 @@ class NetGuard:
 
     # ---- pipeline -----------------------------------------------------------------------
     def handle_raw(self, pkt) -> list[Alert]:
+        """Entry point for every captured (or replayed) Scapy packet."""
         s = decode(pkt, payload_bytes=self.cfg.payload_bytes)
-        return self.handle_packet(s) if s is not None else []
+        if s is None:  # e.g. IPv6: not analysed
+            return []
+        if self.show_packets:
+            print(f"  {s.describe()}", flush=True)
+        return self.handle_packet(s)
 
     def _is_ingress(self, s: PacketSummary) -> bool:
         """A packet routed between two lab bridges is captured on both. Only analyse the copy

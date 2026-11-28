@@ -14,7 +14,7 @@ import html
 import re
 from urllib.parse import unquote_plus
 
-from ...models import Alert, PacketSummary, ip_key
+from ...models import Alert, PacketSummary
 from .base import Rule
 
 SIGNATURES: list[tuple[str, re.Pattern[str]]] = [
@@ -69,14 +69,4 @@ class WebAttackRule(Rule):
             return []
         name, snippet = found
         request_line = p.payload.split(b"\r\n", 1)[0].decode("latin-1")[:120]
-        return [
-            self.make_alert(
-                p,
-                src_ip=p.src_ip,
-                dst_ip=p.dst_ip,
-                attack=name,
-                evidence=f"matched {snippet!r} in: {request_line}",
-                block_key=ip_key(p.src_ip),
-                src_mac=p.src_mac,
-            )
-        ]
+        return [self.alert(p, f"matched {snippet!r} in: {request_line}", attack=name)]

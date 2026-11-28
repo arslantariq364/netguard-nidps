@@ -56,6 +56,21 @@ The demo runs the real dashboard and replays attacks recorded in our lab with th
 (nmap, hping3, hydra, arpspoof, curl, dig) through the real detector, risk score, database and ACL
 generator, in a loop. The firewall runs in dry-run mode (commands printed, not applied).
 
+## Live on your own computer (no Docker)
+
+Capture real packets from your own Wi-Fi or Ethernet card and run every detection rule on them:
+
+```bash
+./run_live.sh --no-api --show-packets   # terminal: every packet (one line each) and every alert
+./run_live.sh                           # same, with the dashboard on http://127.0.0.1:8000/
+./run_live.sh -i eth0                   # choose the interface (default: the one with your default route)
+```
+
+It asks for `sudo`, because packet capture needs root. If the Docker lab isn't running, NetGuard
+watches your computer's default network card, stores alerts in `netguard.db` (SQLite), and blocks
+nothing: firewall commands are only printed unless you add `--block`. How a packet goes from the
+card to an alert: [docs/capture-and-detection.md](docs/capture-and-detection.md).
+
 ## Quick start 1: any laptop, no root, no Docker (2 minutes)
 
 This replays recorded attacks into the real dashboard. It's the best way for every member to develop and demo their part.
@@ -63,7 +78,7 @@ This replays recorded attacks into the real dashboard. It's the best way for eve
 ```bash
 git clone <repo> && cd NIDPS
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"      # Windows: .venv\Scripts\pip
-.venv/bin/pytest -q                                                # 83 tests, ~15 s
+.venv/bin/pytest -q                                                # 87 tests, ~15 s
 NETGUARD_DB_URL=sqlite:///netguard.db .venv/bin/python -m netguard replay \
     tests/pcaps/all_attacks.pcap --serve --realtime --speed 4
 # open http://127.0.0.1:8000/
@@ -151,7 +166,7 @@ documentation ranges and private 172.16.0.0/24. The API listens on 127.0.0.1 onl
 
 | Problem | Fix |
 | --- | --- |
-| `interfaces not found: ng-inet` | `cd lab && docker compose up -d` |
+| NetGuard says "Local mode" but you wanted the lab | `cd lab && docker compose up -d && sudo ./setup_host.sh`, then run again |
 | attacker cannot reach the web server | `sudo ./setup_host.sh` (run again after every reboot or Docker restart) |
 | web server's log shows 172.16.0.65 as the client | NAT is on: the lab networks must use `gateway_mode_ipv4: routed` (see `docker-compose.yml`) |
 | `docker: unknown command: docker compose` | `sudo apt install docker-compose-v2` |

@@ -15,7 +15,7 @@ replies (which also touch many ports) never make the victim look like a scanner.
 
 from __future__ import annotations
 
-from ...models import Alert, PacketSummary, Severity, ip_key
+from ...models import Alert, PacketSummary, Severity
 from ..window import DistinctCounter
 from .base import Rule
 
@@ -42,14 +42,6 @@ class PortScanRule(Rule):
         if n <= self.limit:
             return []
         kind = PROBE_TYPES[p.tcp_flags]
-        return [
-            self.make_alert(
-                p,
-                src_ip=p.src_ip,
-                dst_ip=p.dst_ip,
-                evidence=f"{n} distinct ports of {p.dst_ip} probed in {self.window:g} s (latest probe: {kind})",
-                block_key=ip_key(p.src_ip),
-                src_mac=p.src_mac,
-                severity=Severity.CRITICAL if n > self.critical else None,
-            )
-        ]
+        evidence = f"{n} distinct ports of {p.dst_ip} probed in {self.window:g} s (latest probe: {kind})"
+        severity = Severity.CRITICAL if n > self.critical else self.severity
+        return [self.alert(p, evidence, severity=severity)]

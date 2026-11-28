@@ -62,6 +62,24 @@ class PacketSummary:
     dns_qname: str | None = None
     payload: bytes = b""
 
+    def describe(self) -> str:
+        """One readable line, e.g. 'TCP 10.0.0.5:51234 -> 93.184.216.34:443 [S] 60 B'
+        (printed by `netguard run --show-packets`)."""
+        if self.proto == "ARP":
+            op = "reply" if self.arp_op == 2 else "request"
+            return f"ARP {op}: {self.arp_psrc} is at {self.arp_hwsrc} (asking for {self.arp_pdst})"
+        src, dst = self.src_ip or "?", self.dst_ip or "?"
+        if self.sport is not None:
+            src, dst = f"{src}:{self.sport}", f"{dst}:{self.dport}"
+        extra = ""
+        if self.proto == "TCP":
+            extra = f" [{self.tcp_flags or 'no flags'}]"
+        elif self.proto == "ICMP":
+            extra = f" type {self.icmp_type}"
+        if self.dns_qname:
+            extra += f" DNS query {self.dns_qname}"
+        return f"{self.proto} {src} -> {dst}{extra} {self.length} B"
+
 
 @dataclass(slots=True)
 class Alert:

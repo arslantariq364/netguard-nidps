@@ -1,6 +1,9 @@
 """NetGuard command line.
 
-  sudo .venv/bin/python -m netguard run                 live capture on the lab bridges + dashboard
+  sudo .venv/bin/python -m netguard run                 live capture + dashboard (lab bridges if the
+                                                        Docker lab is up, else this computer's Wi-Fi/Ethernet)
+  sudo .venv/bin/python -m netguard run --no-api --show-packets
+                                                        terminal only: every packet and every alert
   sudo .venv/bin/python -m netguard run --no-api        live capture, alerts printed in the terminal only
   python -m netguard replay tests/pcaps/portscan.pcap   offline: replay a capture, print alerts
   python -m netguard replay tests/pcaps/all_attacks.pcap --serve --realtime
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import threading
 import time
@@ -66,29 +70,58 @@ def serve(ng, cfg, host: str | None, port: int | None) -> None:
     uvicorn.run(create_app(ng), host=host, port=port, log_level="warning")
 
 
-def cmd_run(args) -> int:
-    from scapy.interfaces import get_if_list
+def choose_interfaces(args, cfg) -> tuple[list[str], bool]:
+    """Which network cards to sniff, and whether this is the Docker lab.
 
+    1. `-i NAME` given: exactly those.
+    2. The lab bridges from config.yaml exist (lab is up): sniff all of them.
+    3. Otherwise "local mode": this computer's own default interface (Wi-Fi / Ethernet).
+    """
+    from .capture.sniffer import available_interfaces, default_interface
+
+    available = set(available_interfaces())
+    if args.iface:
+        missing = [i for i in args.iface if i not in available]
+        if missing:
+            raise SystemExit(f"interface not found: {', '.join(missing)}. "
+                             f"Available: {', '.join(sorted(available))}")
+        return args.iface, False
+    lab = [i.name for i in cfg.interfaces]
+    if lab and all(i in available for i in lab):
+        return lab, True
+    return [default_interface()], False
+
+
+def cmd_run(args) -> int:
     from .capture.sniffer import Sniffer
     from .runtime import NetGuard
 
     cfg = load_config(args.config)
-    ifaces = args.iface or [i.name for i in cfg.interfaces]
-    available = set(get_if_list())
-    missing = [i for i in ifaces if i not in available]
-    if missing:
-        print(f"interfaces not found: {', '.join(missing)}. Start the lab first: "
-              "cd lab && docker compose up -d && sudo ./setup_host.sh", file=sys.stderr)
+    ifaces, lab = choose_interfaces(args, cfg)
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        print("Capturing packets needs root. Run:  sudo .venv/bin/python -m netguard run", file=sys.stderr)
         return 2
 
-    firewall = Firewall(make_backend("dry-run" if args.dry_run else cfg.firewall_mode),
-                        cfg.firewall_chain, cfg.firewall_parent_chains)
+    if lab:
+        fw_mode = "dry-run" if args.dry_run else cfg.firewall_mode
+    else:
+        # Your own computer: never touch its firewall unless asked, and use a local SQLite file.
+        fw_mode = "iptables" if args.block else "dry-run"
+        cfg.firewall_parent_chains = ["INPUT"]
+        if not os.environ.get("NETGUARD_DB_URL"):
+            cfg.db_url = "sqlite:///netguard.db"
+        print(f"Local mode: watching {', '.join(ifaces)} (Docker lab not running). Firewall: "
+              f"{'real iptables blocks' if args.block else 'dry-run, nothing is blocked (add --block to block)'}.",
+              flush=True)
+
+    firewall = Firewall(make_backend(fw_mode), cfg.firewall_chain, cfg.firewall_parent_chains)
     firewall.setup()
     db = open_database(cfg.db_url)
     if db:
         db.close_open_blocks(time.time(), "restart")
         db.save_rules(cfg)
-    ng = NetGuard(cfg, firewall, db, arp_static=gateway_bindings(ifaces), mode="live")
+    ng = NetGuard(cfg, firewall, db, arp_static=gateway_bindings(ifaces), mode="live",
+                  show_packets=args.show_packets)
     sniffer = Sniffer(ifaces, ng.handle_raw, cfg.bpf, cfg.queue_size)
     ng.sniffer = sniffer
     ng.start()
@@ -200,10 +233,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    r = sub.add_parser("run", help="live capture (needs root)")
+    r = sub.add_parser("run", help="live capture (needs root): the lab bridges if the lab is up, "
+                                   "otherwise this computer's own network card")
     r.add_argument("-i", "--iface", action="append", help="interface to sniff (repeatable)")
     r.add_argument("--no-api", action="store_true", help="terminal only, no dashboard")
-    r.add_argument("--dry-run", action="store_true", help="print iptables commands instead of running them")
+    r.add_argument("--show-packets", action="store_true", help="print every captured packet (one line each)")
+    r.add_argument("--dry-run", action="store_true", help="lab: print iptables commands instead of running them")
+    r.add_argument("--block", action="store_true", help="local mode: really block attackers with iptables")
     r.add_argument("--host")
     r.add_argument("--port", type=int)
     r.set_defaults(func=cmd_run)

@@ -12,7 +12,7 @@ sweep from the attacker container (another subnet) or with -PE.
 
 from __future__ import annotations
 
-from ...models import Alert, PacketSummary, ip_key
+from ...models import Alert, PacketSummary
 from ..window import DistinctCounter, SlidingCounter
 from .base import Rule
 
@@ -37,16 +37,7 @@ class IcmpFloodRule(Rule):
         n = self.counter.add(p.src_ip, p.ts)
         if n <= self.limit:
             return []
-        return [
-            self.make_alert(
-                p,
-                src_ip=p.src_ip,
-                dst_ip=p.dst_ip,
-                evidence=f"{n} echo requests in {self.window:g} s (limit {self.limit})",
-                block_key=ip_key(p.src_ip),
-                src_mac=p.src_mac,
-            )
-        ]
+        return [self.alert(p, f"{n} echo requests in {self.window:g} s (limit {self.limit})")]
 
 
 class PingSweepRule(Rule):
@@ -66,13 +57,4 @@ class PingSweepRule(Rule):
         n = self.hosts.add(p.src_ip, p.dst_ip, p.ts)
         if n <= self.limit:
             return []
-        return [
-            self.make_alert(
-                p,
-                src_ip=p.src_ip,
-                dst_ip=p.dst_ip,
-                evidence=f"pings to {n} different hosts in {self.window:g} s",
-                block_key=ip_key(p.src_ip),
-                src_mac=p.src_mac,
-            )
-        ]
+        return [self.alert(p, f"pings to {n} different hosts in {self.window:g} s")]
