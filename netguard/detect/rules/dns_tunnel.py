@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 
-from ...models import Alert, PacketSummary, ip_key
+from ...models import Alert, PacketSummary
 from .base import Rule
 
 
@@ -55,13 +55,4 @@ class DnsTunnelRule(Rule):
         if not reason:
             return []
         shown = name if len(name) <= 70 else name[:67] + "..."
-        return [
-            self.make_alert(
-                p,
-                src_ip=p.src_ip,
-                dst_ip=p.dst_ip,
-                evidence=f"{reason}: {shown}",
-                block_key=ip_key(p.src_ip),
-                src_mac=p.src_mac,
-            )
-        ]
+        return [self.alert(p, f"{reason}: {shown}")]

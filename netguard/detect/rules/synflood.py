@@ -16,7 +16,7 @@ alert has no block_key: the dashboard shows it, nobody gets blocked by mistake.
 
 from __future__ import annotations
 
-from ...models import Alert, PacketSummary, Severity, ip_key
+from ...models import Alert, PacketSummary, Severity
 from ..window import SlidingCounter
 from .base import Rule
 
@@ -51,29 +51,13 @@ class SynFloodRule(Rule):
             acks = self.acks.count(key, p.ts)
             ratio = acks / n
             if ratio < self.max_ratio:
-                alerts.append(
-                    self.make_alert(
-                        p,
-                        src_ip=p.src_ip,
-                        dst_ip=p.dst_ip,
-                        evidence=f"{n} SYN to {p.dst_ip}:{p.dport} in {self.window:g} s, "
-                        f"only {acks} handshakes completed ({ratio:.0%})",
-                        block_key=ip_key(p.src_ip),
-                        src_mac=p.src_mac,
-                    )
-                )
+                evidence = (f"{n} SYN to {p.dst_ip}:{p.dport} in {self.window:g} s, "
+                            f"only {acks} handshakes completed ({ratio:.0%})")
+                alerts.append(self.alert(p, evidence))
         total = self.victim_syns.add(p.dst_ip, p.ts)
         if total > self.dist_limit and not alerts:
-            alerts.append(
-                self.make_alert(
-                    p,
-                    src_ip=None,
-                    dst_ip=p.dst_ip,
-                    attack="SYN Flood (distributed)",
-                    severity=Severity.HIGH,
-                    evidence=f"{total} SYN to {p.dst_ip} in {self.window:g} s from many sources; "
-                    "not blocked (sources may be spoofed)",
-                    block_key=None,
-                )
-            )
+            evidence = (f"{total} SYN to {p.dst_ip} in {self.window:g} s from many sources; "
+                        "not blocked (sources may be spoofed)")
+            alerts.append(self.alert(p, evidence, attack="SYN Flood (distributed)", severity=Severity.HIGH,
+                                     src_ip=None, src_mac=None, block_key=None))
         return alerts

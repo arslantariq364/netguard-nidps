@@ -61,10 +61,8 @@ class ArpSpoofRule(Rule):
             if owner is None:
                 self.table[ip] = Binding(mac, p.ts)
                 return []
-            return [self.make_alert(
-                p, src_ip=owner, dst_ip=p.arp_pdst, src_mac=mac, block_key=mac_key(mac),
-                evidence=f"{mac} (owner of {owner}) now also claims to be {ip}",
-            )]
+            return [self.alert(p, f"{mac} (owner of {owner}) now also claims to be {ip}",
+                               src_ip=owner, dst_ip=p.arp_pdst, src_mac=mac, block_key=mac_key(mac))]
         if known.mac == mac:
             known.last_seen = p.ts
             return []
@@ -74,14 +72,8 @@ class ArpSpoofRule(Rule):
         kind = "reply" if p.arp_op == 2 else "request"
         # The attacker's own IP, if it ever announced itself honestly; otherwise only its MAC is known.
         real_ip = next((i for i, b in self.table.items() if b.mac == mac and i != ip), None)
-        return [
-            self.make_alert(
-                p,
-                src_ip=real_ip,
-                dst_ip=p.arp_pdst,
-                src_mac=mac,
-                evidence=f"ARP {kind} claims {ip} is at {mac}, but it belongs to {known.mac}"
-                + (" (static)" if known.static else ""),
-                block_key=mac_key(mac),
-            )
-        ]
+        evidence = f"ARP {kind} claims {ip} is at {mac}, but it belongs to {known.mac}"
+        if known.static:
+            evidence += " (static)"
+        # Blocked by MAC, not IP: the IP in the packet is the victim's, the MAC is the liar's.
+        return [self.alert(p, evidence, src_ip=real_ip, dst_ip=p.arp_pdst, src_mac=mac, block_key=mac_key(mac))]

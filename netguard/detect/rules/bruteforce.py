@@ -37,16 +37,10 @@ class FtpBruteForceRule(Rule):
         n = self.fails.add(attacker, p.ts)
         if n <= self.limit:
             return []
-        return [
-            self.make_alert(
-                p,
-                src_ip=attacker,
-                dst_ip=p.src_ip,
-                evidence=f"{n} failed FTP logins (530) on {p.src_ip} in {self.window:g} s",
-                block_key=ip_key(attacker),
-                src_mac=p.dst_mac,
-            )
-        ]
+        evidence = f"{n} failed FTP logins (530) on {p.src_ip} in {self.window:g} s"
+        # This packet goes server -> attacker, so swap: the attacker is the receiver.
+        return [self.alert(p, evidence, src_ip=attacker, dst_ip=p.src_ip, src_mac=p.dst_mac,
+                           block_key=ip_key(attacker))]
 
 
 class SshBruteForceRule(Rule):
@@ -68,13 +62,4 @@ class SshBruteForceRule(Rule):
         n = self.conns.add(p.src_ip, p.ts)
         if n <= self.limit:
             return []
-        return [
-            self.make_alert(
-                p,
-                src_ip=p.src_ip,
-                dst_ip=p.dst_ip,
-                evidence=f"{n} new SSH connections to {p.dst_ip} in {self.window:g} s",
-                block_key=ip_key(p.src_ip),
-                src_mac=p.src_mac,
-            )
-        ]
+        return [self.alert(p, f"{n} new SSH connections to {p.dst_ip} in {self.window:g} s")]

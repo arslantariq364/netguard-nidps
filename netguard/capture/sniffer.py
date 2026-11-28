@@ -1,8 +1,17 @@
-"""Capture: put the network cards in promiscuous mode and receive every packet.
+"""Capture: put the network card(s) in promiscuous mode and receive every packet.
 
-The Scapy callback only puts the raw packet on a queue (fast); decoding and detection run
-in a separate thread. This is the proposal's own answer to "Scapy drops packets during
-floods" (Risks table): the capture thread never waits for the slow work.
+How it works, in two threads:
+
+  Scapy capture thread                 "detector" thread
+  --------------------                 -----------------
+  packet arrives -> _enqueue()  --->   queue  --->  _work() -> on_packet(packet)
+  (only counts it and queues it)                    (decode + detect + respond: the slow part)
+
+The capture thread never waits for the slow work, so a flood of packets does not make Scapy
+miss packets (the proposal's answer to "Scapy drops packets during floods"). If the queue is
+ever full, the packet is counted in `dropped` instead of blocking capture.
+
+Capturing needs root (sudo) on Linux.
 """
 
 from __future__ import annotations
@@ -18,6 +27,19 @@ from scapy.sendrecv import AsyncSniffer
 log = logging.getLogger("netguard.capture")
 
 
+def default_interface() -> str:
+    """The interface the computer uses for its default route (e.g. wlp0s20f3 or eth0)."""
+    from scapy.config import conf
+
+    return str(conf.iface)
+
+
+def available_interfaces() -> list[str]:
+    from scapy.interfaces import get_if_list
+
+    return list(get_if_list())
+
+
 class Sniffer:
     def __init__(
         self,
@@ -27,7 +49,7 @@ class Sniffer:
         queue_size: int = 200_000,
     ) -> None:
         self.ifaces = ifaces
-        self.bpf = bpf
+        self.bpf = bpf  # kernel-level filter: only IPv4 and ARP packets reach Python
         self.on_packet = on_packet
         self.queue: queue.Queue[Packet] = queue.Queue(maxsize=queue_size)
         self.captured = 0
@@ -37,6 +59,7 @@ class Sniffer:
         self._worker: threading.Thread | None = None
 
     def _enqueue(self, pkt: Packet) -> None:
+        """Runs in Scapy's capture thread for every packet: keep it tiny."""
         self.captured += 1
         try:
             self.queue.put_nowait(pkt)
@@ -44,6 +67,7 @@ class Sniffer:
             self.dropped += 1
 
     def _work(self) -> None:
+        """Runs in the detector thread: take packets off the queue and analyse them."""
         while not self._stop.is_set():
             try:
                 pkt = self.queue.get(timeout=0.2)
@@ -62,7 +86,7 @@ class Sniffer:
             iface=self.ifaces if len(self.ifaces) > 1 else self.ifaces[0],
             filter=self.bpf,
             prn=self._enqueue,
-            store=False,
+            store=False,  # do not keep packets in memory after they are queued
         )
         self._sniffer.start()
 
