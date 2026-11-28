@@ -69,7 +69,9 @@ Capture real packets from your own Wi-Fi or Ethernet card and run every detectio
 It asks for `sudo`, because packet capture needs root. If the Docker lab isn't running, NetGuard
 watches your computer's default network card, stores alerts in `netguard.db` (SQLite), and blocks
 nothing: firewall commands are only printed unless you add `--block`. How a packet goes from the
-card to an alert: [docs/capture-and-detection.md](docs/capture-and-detection.md).
+card to an alert: [docs/capture-and-detection.md](docs/capture-and-detection.md). Every function of capture,
+decoding and detection, with code, line numbers, worked examples and Q&A:
+[docs/NetGuard_Capture_Decoding_Detection_Guide.pdf](docs/NetGuard_Capture_Decoding_Detection_Guide.pdf).
 
 ## Quick start 1: any laptop, no root, no Docker (2 minutes)
 
@@ -78,7 +80,7 @@ This replays recorded attacks into the real dashboard. It's the best way for eve
 ```bash
 git clone <repo> && cd NIDPS
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"      # Windows: .venv\Scripts\pip
-.venv/bin/pytest -q                                                # 87 tests, ~15 s
+.venv/bin/pytest -q                                                # 99 tests, ~15 s
 NETGUARD_DB_URL=sqlite:///netguard.db .venv/bin/python -m netguard replay \
     tests/pcaps/all_attacks.pcap --serve --realtime --speed 4
 # open http://127.0.0.1:8000/
