@@ -7,6 +7,10 @@ made of words; tunnelled names are long and look random.
 Rule: a query name longer than `max_name_length`, or a label at least `entropy_min_label`
 characters long whose Shannon entropy (bits per character, a measure of randomness) is
 above `entropy_threshold`.
+
+Reverse lookups (".in-addr.arpa" for IPv4, ".ip6.arpa" for IPv6) are skipped: an IPv6 reverse
+name is 32 single hex digits and always about 72 characters long, and every computer on an
+IPv6 network sends them (e.g. mDNS). They carry no free text, so they cannot hide data.
 """
 
 from __future__ import annotations
@@ -17,8 +21,12 @@ from collections import Counter
 from ...models import Alert, PacketSummary
 from .base import Rule
 
+REVERSE_ZONES = (".in-addr.arpa", ".ip6.arpa")
+
 
 def shannon_entropy(text: str) -> float:
+    """Average bits of information per character: 0 for "aaaa", about 2.5-3.3 for English
+    words, up to log2(36) = 5.2 for random letters and digits."""
     if not text:
         return 0.0
     counts = Counter(text)
@@ -40,7 +48,7 @@ class DnsTunnelRule(Rule):
 
     def process(self, p: PacketSummary) -> list[Alert]:
         name = p.dns_qname
-        if not name:
+        if not name or name.lower().endswith(REVERSE_ZONES):
             return []
         reason = None
         if len(name) > self.max_len:

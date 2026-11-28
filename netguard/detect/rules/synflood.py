@@ -40,10 +40,10 @@ class SynFloodRule(Rule):
         if p.proto != "TCP":
             return []
         key = (p.src_ip, p.dst_ip, p.dport)
-        if p.tcp_flags == "A":  # bare ACK: the client finished a handshake (or is mid-connection)
+        if p.flags == "A":  # bare ACK: the client finished a handshake (or is mid-connection)
             self.acks.add(key, p.ts)
             return []
-        if p.tcp_flags != "S":
+        if p.flags != "S":  # flags: ECN bits ignored, so "SEC" is a SYN too
             return []
         alerts: list[Alert] = []
         n = self.syns.add(key, p.ts)

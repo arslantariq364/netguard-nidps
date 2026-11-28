@@ -11,7 +11,9 @@ The capture thread never waits for the slow work, so a flood of packets does not
 miss packets (the proposal's answer to "Scapy drops packets during floods"). If the queue is
 ever full, the packet is counted in `dropped` instead of blocking capture.
 
-Capturing needs root (sudo) on Linux.
+Capturing needs root (sudo) on Linux. If capture cannot start (wrong interface, no permission)
+start() raises CaptureError with the reason. If it stops later (e.g. the Wi-Fi card goes away),
+`alive` becomes False and `error` says why; the dashboard and the terminal show it.
 """
 
 from __future__ import annotations
@@ -19,12 +21,17 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 
 from scapy.packet import Packet
 from scapy.sendrecv import AsyncSniffer
 
 log = logging.getLogger("netguard.capture")
+
+
+class CaptureError(RuntimeError):
+    """Packet capture could not start or has stopped."""
 
 
 def default_interface() -> str:
@@ -89,6 +96,23 @@ class Sniffer:
             store=False,  # do not keep packets in memory after they are queued
         )
         self._sniffer.start()
+        time.sleep(0.3)  # Scapy opens the interface in its own thread; give it a moment to fail
+        if not self.alive:
+            reason = self.error or "unknown error"
+            self.stop()
+            raise CaptureError(f"cannot capture on {', '.join(self.ifaces)}: {reason}")
+
+    @property
+    def alive(self) -> bool:
+        """True while Scapy's capture thread is running without an error."""
+        s = self._sniffer
+        return bool(s and s.thread and s.thread.is_alive() and getattr(s, "exception", None) is None)
+
+    @property
+    def error(self) -> str | None:
+        """Why capture failed or stopped (Scapy's exception message), else None."""
+        exc = getattr(self._sniffer, "exception", None)
+        return str(exc) if exc is not None else None
 
     def stop(self) -> None:
         if self._sniffer is not None:

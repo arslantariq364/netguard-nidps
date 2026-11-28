@@ -52,6 +52,8 @@ class NetGuard:
         self.started = time.time()
         self.alert_count = 0
         self.ingress_skipped = 0
+        self.decode_errors = 0
+        self._capture_lost_logged = False
         self.sniffer = None  # set by __main__ in live mode
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -60,7 +62,12 @@ class NetGuard:
     # ---- pipeline -----------------------------------------------------------------------
     def handle_raw(self, pkt) -> list[Alert]:
         """Entry point for every captured (or replayed) Scapy packet."""
-        s = decode(pkt, payload_bytes=self.cfg.payload_bytes)
+        try:
+            s = decode(pkt, payload_bytes=self.cfg.payload_bytes)
+        except Exception:  # a malformed packet must never stop capture or a replay
+            self.decode_errors += 1
+            log.debug("cannot decode packet", exc_info=True)
+            return []
         if s is None:  # e.g. IPv6: not analysed
             return []
         if self.show_packets:
@@ -141,6 +148,9 @@ class NetGuard:
             self.writer.put_traffic(row)
         for key in self.firewall.expired(now):
             self.unblock(key, by="timer")
+        if self.sniffer is not None and not self.sniffer.alive and not self._capture_lost_logged:
+            self._capture_lost_logged = True
+            log.error("packet capture stopped: %s", self.sniffer.error or "capture thread ended")
         data = {"traffic": row, "scores": self.risk.top(now), "stats": self.stats(now)}
         self.hub.publish(event("tick", data))
         return data
@@ -184,7 +194,10 @@ class NetGuard:
             "db_errors": self.writer.errors if self.writer else 0,
             "rules": [r.rule_id for r in self.engine.rules],
         }
+        s["rule_errors"] = self.engine.rule_errors
+        s["decode_errors"] = self.decode_errors
         if self.sniffer is not None:
             s.update(captured=self.sniffer.captured, capture_dropped=self.sniffer.dropped,
-                     backlog=self.sniffer.backlog, interfaces=self.sniffer.ifaces)
+                     backlog=self.sniffer.backlog, interfaces=self.sniffer.ifaces,
+                     capture_alive=self.sniffer.alive, capture_error=self.sniffer.error)
         return s
