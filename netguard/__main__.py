@@ -115,7 +115,7 @@ def choose_interfaces(args, cfg) -> tuple[list[str], bool]:
 
 
 def cmd_run(args) -> int:
-    from .capture.sniffer import Sniffer
+    from .capture.sniffer import CaptureError, Sniffer
     from .runtime import NetGuard
 
     cfg = load_config(args.config)
@@ -152,14 +152,18 @@ def cmd_run(args) -> int:
     sniffer = Sniffer(ifaces, ng.handle_raw, cfg.bpf, cfg.queue_size)
     ng.sniffer = sniffer
     ng.start()
-    sniffer.start()
+    code = 0
     try:
+        sniffer.start()
         if args.no_api:
             print("NetGuard running, alerts below. Ctrl+C to stop.", flush=True)
             while True:
                 time.sleep(1)
         else:
             serve(ng, cfg, args.host, args.port)
+    except CaptureError as e:
+        print(f"{e}\nCheck the interface name (-i) and that you used sudo.", file=sys.stderr)
+        code = 2
     except KeyboardInterrupt:
         pass
     finally:
@@ -169,7 +173,7 @@ def cmd_run(args) -> int:
             db.close_open_blocks(time.time(), "shutdown")
         firewall.teardown()
         print("NetGuard stopped; all blocks removed.")
-    return 0
+    return code
 
 
 def cmd_replay(args) -> int:

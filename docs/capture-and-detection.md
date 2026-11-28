@@ -1,5 +1,10 @@
 # How capture and detection work
 
+The full study guide is [NetGuard_Capture_Decoding_Detection_Guide.pdf](NetGuard_Capture_Decoding_Detection_Guide.pdf).
+It explains every function with its real code and line numbers, gives worked examples for each rule,
+lists the edge cases, and answers 32 likely questions. Rebuild it after changing this code with
+`python tools/make_guide.py . docs/NetGuard_Capture_Decoding_Detection_Guide.pdf` (needs `pip install reportlab`).
+
 This page follows one packet from the network card to an alert. It covers the code in
 `netguard/capture/` and `netguard/detect/`, which is about 600 lines.
 
@@ -39,6 +44,10 @@ Which card is used:
 | L7 payload | HTTP text, FTP replies, DNS query name | web attacks, FTP brute force, DNS tunnelling |
 
 `--show-packets` prints every `PacketSummary` as one line, so you can watch this step.
+
+The decoder keeps TCP flags exactly as on the wire (`SEC` for a SYN with the ECN bits), but rules
+compare `p.flags`, which drops the two ECN bits. Otherwise an attacker could add them to hide a scan.
+The zero padding of short Ethernet frames is cut off, so rules see only the bytes the sender sent.
 
 ### 3. Detect (`netguard/detect/`)
 

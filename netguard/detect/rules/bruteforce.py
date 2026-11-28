@@ -57,7 +57,7 @@ class SshBruteForceRule(Rule):
         self.conns = SlidingCounter(self.window)
 
     def process(self, p: PacketSummary) -> list[Alert]:
-        if p.proto != "TCP" or p.tcp_flags != "S" or p.dport not in self.ports:
+        if p.proto != "TCP" or p.flags != "S" or p.dport not in self.ports:
             return []
         n = self.conns.add(p.src_ip, p.ts)
         if n <= self.limit:

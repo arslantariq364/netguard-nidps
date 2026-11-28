@@ -62,6 +62,16 @@ class PacketSummary:
     dns_qname: str | None = None
     payload: bytes = b""
 
+    @property
+    def flags(self) -> str:
+        """TCP flags without the two ECN bits (E = ECE, C = CWR).
+
+        ECN only signals congestion; it does not change what a packet *is*. Clients may send
+        their SYN as "SEC", and an attacker can add E/C on purpose so that a check like
+        `tcp_flags == "S"` misses the scan. Rules compare `p.flags` instead.
+        """
+        return (self.tcp_flags or "").replace("E", "").replace("C", "")
+
     def describe(self) -> str:
         """One readable line, e.g. 'TCP 10.0.0.5:51234 -> 93.184.216.34:443 [S] 60 B'
         (printed by `netguard run --show-packets`)."""

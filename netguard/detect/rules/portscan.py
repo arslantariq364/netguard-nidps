@@ -35,13 +35,13 @@ class PortScanRule(Rule):
         self.ports = DistinctCounter(self.window)
 
     def process(self, p: PacketSummary) -> list[Alert]:
-        if p.proto != "TCP" or p.tcp_flags not in PROBE_TYPES:
+        if p.proto != "TCP" or p.flags not in PROBE_TYPES:  # flags: ECN bits ignored
             return []
         key = (p.src_ip, p.dst_ip)
         n = self.ports.add(key, p.dport, p.ts)
         if n <= self.limit:
             return []
-        kind = PROBE_TYPES[p.tcp_flags]
+        kind = PROBE_TYPES[p.flags]
         evidence = f"{n} distinct ports of {p.dst_ip} probed in {self.window:g} s (latest probe: {kind})"
         severity = Severity.CRITICAL if n > self.critical else self.severity
         return [self.alert(p, evidence, severity=severity)]
