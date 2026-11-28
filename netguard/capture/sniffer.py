@@ -30,6 +30,9 @@ from scapy.sendrecv import AsyncSniffer
 log = logging.getLogger("netguard.capture")
 
 
+START_TIMEOUT = 5.0  # seconds to wait for Scapy to open the interface
+
+
 class CaptureError(RuntimeError):
     """Packet capture could not start or has stopped."""
 
@@ -89,15 +92,21 @@ class Sniffer:
         log.info("sniffing on %s (filter %r)", ", ".join(self.ifaces), self.bpf)
         self._worker = threading.Thread(target=self._work, name="detector", daemon=True)
         self._worker.start()
+        started = threading.Event()
         self._sniffer = AsyncSniffer(
             iface=self.ifaces if len(self.ifaces) > 1 else self.ifaces[0],
             filter=self.bpf,
             prn=self._enqueue,
             store=False,  # do not keep packets in memory after they are queued
+            started_callback=started.set,  # Scapy calls this once the interface is open
         )
         self._sniffer.start()
-        time.sleep(0.3)  # Scapy opens the interface in its own thread; give it a moment to fail
-        if not self.alive:
+        # Scapy opens the interface in its own thread: wait until it either reports "started" or
+        # fails (thread ends with an exception), at most START_TIMEOUT seconds.
+        deadline = time.monotonic() + START_TIMEOUT
+        while not started.is_set() and self.alive and time.monotonic() < deadline:
+            started.wait(0.05)
+        if not started.is_set() or not self.alive:
             reason = self.error or "unknown error"
             self.stop()
             raise CaptureError(f"cannot capture on {', '.join(self.ifaces)}: {reason}")
