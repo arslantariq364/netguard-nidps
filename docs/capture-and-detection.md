@@ -1,8 +1,8 @@
 # How capture and detection work
 
 The full study guide is [NetGuard_Capture_Decoding_Detection_Guide.pdf](NetGuard_Capture_Decoding_Detection_Guide.pdf).
-It explains every function with its real code and line numbers, gives worked examples for each rule,
-lists the edge cases, and answers 32 likely questions. Rebuild it after changing this code with
+It starts with the networking basics, then explains every function in simple words with its real code
+and line numbers, shows a real example alert for each rule, lists the edge cases, and answers 46 likely questions. Rebuild it after changing this code with
 `python tools/make_guide.py . docs/NetGuard_Capture_Decoding_Detection_Guide.pdf` (needs `pip install reportlab`).
 
 This page follows one packet from the network card to an alert. It covers the code in
