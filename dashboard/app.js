@@ -27,8 +27,9 @@ const fmtTime = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: fal
 const fmtNum = (n) => Number(n || 0).toLocaleString();
 const hostOf = (key) => (key || "").replace(/^(ip|mac):/, "");
 
-async function api(path, opts) {
-  const r = await fetch(path, opts);
+async function api(path, opts = {}) {
+  // Actions (POST) must carry X-NetGuard: 1. Other websites can't add it, so they can't act for us.
+  const r = await fetch(path, { ...opts, headers: { "X-NetGuard": "1", ...(opts.headers || {}) } });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   const type = r.headers.get("content-type") || "";
   return type.includes("json") ? r.json() : r.text();
@@ -279,6 +280,8 @@ async function loadInitial() {
     state.blocks = new Map(blocks.map((b) => [b.key, b]));
     renderBlocks();
     renderScores(scores);
+    chart.data.labels = Array(POINTS).fill("");  // after a reconnect: start the chart again
+    chart.data.datasets.forEach((ds) => { ds.data = Array(POINTS).fill(0); });
     traffic.forEach(pushTraffic);
     refreshAcl();
     search();

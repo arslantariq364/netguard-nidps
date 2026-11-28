@@ -6,6 +6,7 @@ database can never slow down packet processing. Reads are used by the API.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import queue
 import threading
@@ -40,6 +41,21 @@ def make_engine(url: str) -> Engine:
 
         return engine
     return create_engine(url, pool_pre_ping=True, pool_size=5)
+
+
+def ip_matches(query: str, *ips: str | None) -> bool:
+    """Does any of `ips` equal `query`, or fall inside it when `query` is a subnet (a.b.c.0/24)?"""
+    try:
+        net = ipaddress.ip_network(query, strict=False)
+    except ValueError:
+        return query in ips
+    for ip in ips:
+        try:
+            if ip and ipaddress.ip_address(ip) in net:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _alert_row(a: Alert) -> dict[str, Any]:
@@ -152,8 +168,13 @@ class Database:
             elif self.is_postgres:
                 addr = cast(ip, INET)
                 q = q.where((t.c.src_ip == addr) | (t.c.dst_ip == addr))
-            else:
+            elif "/" not in ip:
                 q = q.where((t.c.src_ip == ip) | (t.c.dst_ip == ip))
+            else:  # SQLite has no IP type: filter the subnet in Python
+                q = q.limit(None)
+                with self.engine.connect() as c:
+                    rows = [_alert_out(r) for r in c.execute(q)]
+                return [r for r in rows if ip_matches(ip, r["src_ip"], r["dst_ip"])][:limit]
         with self.engine.connect() as c:
             return [_alert_out(r) for r in c.execute(q)]
 
@@ -231,15 +252,19 @@ class DbWriter:
                 traffic.append(item)
             else:
                 ops.append((kind, item))
+        # Each kind is written separately, so a failure in one (e.g. a duplicate traffic second)
+        # never loses the others. Blocks go after their alerts, in order.
+        self._write(f"{len(alerts)} alerts", self.db.insert_alerts, alerts)
+        self._write(f"{len(traffic)} traffic rows", self.db.insert_traffic, traffic)
+        for kind, item in ops:
+            if kind == "block":
+                self._write(f"block of {item[0]}", self.db.insert_block, *item)
+            else:
+                self._write(f"unblock of {item[0]}", self.db.mark_unblocked, *item)
+
+    def _write(self, what: str, fn, *args) -> None:
         try:
-            self.db.insert_alerts(alerts)
-            self.db.insert_traffic(traffic)
-            for kind, item in ops:  # blocks after their alert, in order
-                if kind == "block":
-                    self.db.insert_block(*item)
-                else:
-                    self.db.mark_unblocked(*item)
+            fn(*args)
         except Exception:
             self.errors += 1
-            log.exception("database write failed (%d alerts, %d traffic rows lost)",
-                          len(alerts), len(traffic))
+            log.exception("database write failed, lost: %s", what)

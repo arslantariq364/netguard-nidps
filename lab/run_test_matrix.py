@@ -50,7 +50,7 @@ MATRIX = {
 
 
 def api(path: str, method: str = "GET"):
-    req = urllib.request.Request(API + path, method=method)
+    req = urllib.request.Request(API + path, method=method, headers={"X-NetGuard": "1"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read() or b"null")
 

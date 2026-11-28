@@ -6,5 +6,5 @@ cd "$(dirname "$0")"
 docker compose up -d --force-recreate attacker insider web ftp dns client
 docker compose up -d db
 ./setup_host.sh
-curl -s -X POST http://127.0.0.1:8000/api/reset >/dev/null && echo "NetGuard state reset" \
+curl -sf -X POST -H 'X-NetGuard: 1' http://127.0.0.1:8000/api/reset >/dev/null && echo "NetGuard state reset" \
   || echo "NetGuard not running yet: start it with sudo ../.venv/bin/python -m netguard run"

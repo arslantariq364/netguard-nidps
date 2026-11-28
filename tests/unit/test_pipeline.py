@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from scapy.utils import rdpcap
 
@@ -76,7 +77,7 @@ def scan(ng, src="198.51.100.50", t0=None):
 
 
 def test_api_end_to_end(live):
-    client = TestClient(create_app(live))
+    client = TestClient(create_app(live), headers={"X-NetGuard": "1"})
     with client:
         with client.websocket_connect("/ws") as ws:
             assert ws.receive_json()["type"] == "hello"
@@ -105,6 +106,26 @@ def test_api_end_to_end(live):
         assert client.get("/").status_code == 200  # dashboard served
 
 
+def test_api_refuses_other_websites(live):
+    """Any page open in the browser can send requests to 127.0.0.1; only the dashboard may act."""
+    client = TestClient(create_app(live))
+    with client:
+        scan(live)
+        url = "/api/blocks/ip:198.51.100.50/unblock"
+        assert client.post(url).status_code == 403  # no X-NetGuard header (plain form / fetch)
+        assert client.post("/api/reset").status_code == 403
+        evil = {"X-NetGuard": "1", "Origin": "http://evil.example"}
+        assert client.post(url, headers=evil).status_code == 403
+        rebind = {"Host": "evil.example:8000"}  # DNS rebinding: evil.example resolved to 127.0.0.1
+        assert client.get("/api/alerts", headers=rebind).status_code == 403
+        assert live.firewall.blocks  # still blocked
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws", headers={"Origin": "http://evil.example"}) as ws:
+                ws.receive_json()
+        ok = {"X-NetGuard": "1", "Origin": "http://testserver"}
+        assert client.post(url, headers=ok).status_code == 200
+
+
 def test_timer_unblocks_after_ttl(live):
     scan(live, t0=time.time() - 700)  # blocked 700 s ago, TTL 600 s
     assert live.firewall.blocks
@@ -125,9 +146,8 @@ def test_alert_history_filters(live):
     assert db.query_alerts(severity="HIGH")
     assert db.query_alerts(ip="198.51.100.50")
     assert db.query_alerts(ip="10.9.9.9") == []
-    if db.is_postgres:  # INET subnet search
-        assert db.query_alerts(ip="198.51.100.0/24")
-        assert db.query_alerts(ip="10.0.0.0/8") == []
+    assert db.query_alerts(ip="198.51.100.0/24")  # subnet search: INET on PostgreSQL, Python on SQLite
+    assert db.query_alerts(ip="10.0.0.0/8") == []
     assert db.alert_counts() == {"Port Scan": 2}
 
 
