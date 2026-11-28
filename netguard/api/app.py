@@ -1,5 +1,13 @@
 """Backend API (FastAPI). REST for history and actions, WebSocket for live updates.
 Interactive documentation is generated automatically at http://127.0.0.1:8000/docs
+
+Safety: NetGuard runs as root and the API can unblock attackers, so only the dashboard itself
+may use it. Listening on 127.0.0.1 is not enough on its own, because any web page open in the
+browser can send requests to 127.0.0.1. So:
+  - Host check: requests must be addressed to localhost/127.0.0.1 (stops DNS rebinding).
+  - Actions (POST) need the header `X-NetGuard: 1`. Browsers never let another site add a
+    custom header without permission (CORS), which this API never grants.
+  - WebSocket: the Origin header must be this server, so another site can't read alerts.
 """
 
 from __future__ import annotations
@@ -10,16 +18,32 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..db.repo import ip_matches
 from ..models import event, split_key
 
 if TYPE_CHECKING:
     from ..runtime import NetGuard
 
 DASHBOARD_DIR = Path(__file__).resolve().parents[2] / "dashboard"
+ACTION_HEADER = "x-netguard"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "testserver"}  # testserver: FastAPI's TestClient
+
+
+def _hostname(host_header: str) -> str:
+    """'127.0.0.1:8000' -> '127.0.0.1', '[::1]:8000' -> '[::1]'."""
+    if host_header.startswith("["):
+        return host_header.split("]")[0] + "]"
+    return host_header.rsplit(":", 1)[0] if ":" in host_header else host_header
+
+
+def _same_origin(origin: str | None, host_header: str) -> bool:
+    if not origin:  # not a browser (curl, scripts)
+        return True
+    return origin.split("://", 1)[-1].rstrip("/") == host_header
 
 
 def create_app(ng: NetGuard) -> FastAPI:
@@ -35,6 +59,19 @@ def create_app(ng: NetGuard) -> FastAPI:
 
     app = FastAPI(title="NetGuard API", version="1.0.0", lifespan=lifespan,
                   description="Real-time Network Intrusion Detection & Prevention System (CS2006, Group 7)")
+    allowed_hosts = LOCAL_HOSTS | {ng.cfg.api_host}
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        host = request.headers.get("host", "")
+        if _hostname(host) not in allowed_hosts:
+            return JSONResponse({"detail": f"host {host!r} not allowed"}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            if request.headers.get(ACTION_HEADER) != "1":
+                return JSONResponse({"detail": f"missing header {ACTION_HEADER}: 1"}, status_code=403)
+            if not _same_origin(request.headers.get("origin"), host):
+                return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
+        return await call_next(request)
 
     @app.get("/api/health")
     def health():
@@ -60,10 +97,12 @@ def create_app(ng: NetGuard) -> FastAPI:
         rows = list(ng.recent_alerts)
         if since is not None:
             rows = [r for r in rows if r["ts"] >= since]
+        if until is not None:
+            rows = [r for r in rows if r["ts"] <= until]
         if attack:
             rows = [r for r in rows if attack.lower() in r["attack"].lower()]
         if ip:
-            rows = [r for r in rows if ip in (r["src_ip"], r["dst_ip"])]
+            rows = [r for r in rows if ip_matches(ip, r["src_ip"], r["dst_ip"])]
         if severity:
             rows = [r for r in rows if r["severity"] == severity.upper()]
         if rule_id:
@@ -91,7 +130,7 @@ def create_app(ng: NetGuard) -> FastAPI:
         return out
 
     @app.get("/api/blocks/history")
-    def block_history(limit: int = 200):
+    def block_history(limit: int = Query(200, ge=1, le=5000)):
         return ng.db.block_history(limit) if ng.db else []
 
     @app.post("/api/blocks/{key}/unblock")
@@ -105,7 +144,7 @@ def create_app(ng: NetGuard) -> FastAPI:
         return {"ok": True, "key": key}
 
     @app.get("/api/scores")
-    def scores(n: int = 10):
+    def scores(n: int = Query(10, ge=1, le=100)):
         return ng.risk.top(time.time(), n)
 
     @app.get("/api/acl", response_class=PlainTextResponse)
@@ -132,6 +171,10 @@ def create_app(ng: NetGuard) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
+        host = socket.headers.get("host", "")
+        if _hostname(host) not in allowed_hosts or not _same_origin(socket.headers.get("origin"), host):
+            await socket.close(code=1008)  # policy violation: another site tried to listen in
+            return
         await socket.accept()
         ng.hub.clients.add(socket)
         await socket.send_json(event("hello", {"stats": ng.stats(), "recent": list(ng.recent_alerts)[:50]}))

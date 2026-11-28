@@ -91,4 +91,7 @@ python -m netguard replay tests/pcaps/real/real_portscan.pcap   # recorded attac
 ```
 
 In local mode nothing is blocked. Firewall commands are only printed unless you add `--block`.
+Your own IP and your router are never blocked. At start-up NetGuard asks the router for its MAC
+and pins it, so a packet claiming "the router is at another MAC" (the classic Wi-Fi
+man-in-the-middle) raises an ARP Spoofing alert at once.
 Only test attacks against machines you own.

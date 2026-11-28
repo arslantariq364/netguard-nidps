@@ -59,6 +59,28 @@ def gateway_bindings(ifaces: list[str]) -> dict[str, str]:
     return out
 
 
+def router_binding() -> dict[str, str]:
+    """Local mode: your real router's IP and MAC (asked once with ARP at start-up).
+
+    It becomes a static ARP binding, so "the router is at <another MAC>" (the classic
+    man-in-the-middle on Wi-Fi) is detected from the very first spoofed packet.
+    """
+    from scapy.config import conf
+    from scapy.layers.l2 import getmacbyip
+
+    try:
+        gw = conf.route.route("0.0.0.0")[2]
+        mac = getmacbyip(gw) if gw and gw != "0.0.0.0" else None
+    except Exception:
+        log.debug("cannot find the router", exc_info=True)
+        return {}
+    if not mac:
+        log.warning("router %s did not answer ARP; it is not pinned", gw)
+        return {}
+    log.info("router %s is at %s (pinned: a different MAC for it is ARP spoofing)", gw, mac)
+    return {gw: mac.lower()}
+
+
 def serve(ng, cfg, host: str | None, port: int | None) -> None:
     import uvicorn
 
@@ -102,12 +124,17 @@ def cmd_run(args) -> int:
         print("Capturing packets needs root. Run:  sudo .venv/bin/python -m netguard run", file=sys.stderr)
         return 2
 
+    arp_static = gateway_bindings(ifaces)  # this computer's own IP/MAC on each interface
     if lab:
         fw_mode = "dry-run" if args.dry_run else cfg.firewall_mode
     else:
         # Your own computer: never touch its firewall unless asked, and use a local SQLite file.
         fw_mode = "iptables" if args.block else "dry-run"
         cfg.firewall_parent_chains = ["INPUT"]
+        # Never block yourself or your router (that would cut your own internet).
+        own_and_router = {**arp_static, **router_binding()}
+        arp_static.update(own_and_router)
+        cfg.whitelist += list(own_and_router)
         if not os.environ.get("NETGUARD_DB_URL"):
             cfg.db_url = "sqlite:///netguard.db"
         print(f"Local mode: watching {', '.join(ifaces)} (Docker lab not running). Firewall: "
@@ -120,7 +147,7 @@ def cmd_run(args) -> int:
     if db:
         db.close_open_blocks(time.time(), "restart")
         db.save_rules(cfg)
-    ng = NetGuard(cfg, firewall, db, arp_static=gateway_bindings(ifaces), mode="live",
+    ng = NetGuard(cfg, firewall, db, arp_static=arp_static, mode="live",
                   show_packets=args.show_packets)
     sniffer = Sniffer(ifaces, ng.handle_raw, cfg.bpf, cfg.queue_size)
     ng.sniffer = sniffer
