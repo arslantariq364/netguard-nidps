@@ -17,7 +17,7 @@ alert has no block_key: the dashboard shows it, nobody gets blocked by mistake.
 from __future__ import annotations
 
 from ...models import Alert, PacketSummary, Severity
-from ..window import SlidingCounter
+from ..window import DistinctCounter, SlidingCounter
 from .base import Rule
 
 
@@ -33,7 +33,7 @@ class SynFloodRule(Rule):
         self.max_ratio = float(cfg.get("max_ack_ratio", 0.2))
         self.dist_limit = int(cfg.get("distributed_syn_per_window", 1000))
         self.syns = SlidingCounter(self.window)
-        self.acks = SlidingCounter(self.window)
+        self.acks = DistinctCounter(self.window)  # connections (source ports) that ACKed
         self.victim_syns = SlidingCounter(self.window)
 
     def process(self, p: PacketSummary) -> list[Alert]:
@@ -41,7 +41,7 @@ class SynFloodRule(Rule):
             return []
         key = (p.src_ip, p.dst_ip, p.dport)
         if p.flags == "A":  # bare ACK: the client finished a handshake (or is mid-connection)
-            self.acks.add(key, p.ts)
+            self.acks.add(key, p.sport, p.ts)
             return []
         if p.flags != "S":  # flags: ECN bits ignored, so "SEC" is a SYN too
             return []

@@ -19,11 +19,11 @@ from .base import Rule
 
 SIGNATURES: list[tuple[str, re.Pattern[str]]] = [
     # ' OR 1=1 / " or "a"="a  : always-true condition
-    ("SQL Injection", re.compile(r"""['"]\s*or\s+['"]?\w+['"]?\s*=\s*['"]?\w+""")),
+    ("SQL Injection", re.compile(r"""['"]\s*(or|\|\|)\b\s*['"]?\w+['"]?\s*=\s*['"]?\w+""")),
     ("SQL Injection", re.compile(r"union(\s|/\*.*?\*/|\+)+(all\s+)?select")),
     ("SQL Injection", re.compile(r"""['";]\s*(drop|delete|insert|update)\s+(table|from|into|\w+\s+set)""")),
-    ("SQL Injection", re.compile(r"""['"]\s*(--|#|/\*)""")),  # quote followed by a comment
-    ("SQL Injection", re.compile(r"\b(sleep|benchmark|pg_sleep)\s*\(|information_schema|xp_cmdshell")),
+    ("SQL Injection", re.compile(r"""['"]\s*(--|#|/\*)(?=[\s&;)]|$)""")),  # quote followed by a comment
+    ("SQL Injection", re.compile(r"\b(sleep|benchmark|pg_sleep)\s*\(\s*\d|information_schema|xp_cmdshell")),
     ("XSS", re.compile(r"<\s*script\b|javascript\s*:|<\s*(img|svg|iframe|body)\b[^>]*\bon\w+\s*=")),
     ("XSS", re.compile(r"\bon(error|load|mouseover|focus)\s*=\s*['\"]?\s*(alert|prompt|confirm|eval)")),
     ("Path Traversal", re.compile(r"(\.\./|\.\.\\){2,}|/etc/passwd|/etc/shadow|boot\.ini")),
@@ -34,9 +34,13 @@ HTTP_METHODS = (b"GET ", b"POST ", b"PUT ", b"DELETE ", b"HEAD ", b"PATCH ", b"O
 
 def normalise(raw: bytes) -> str:
     text = raw.decode("latin-1")
-    for _ in range(2):  # catch double URL-encoding such as %2527
-        text = unquote_plus(text)
-    return html.unescape(text).lower()
+    for _ in range(4):  # decode until stable (double/triple encoding such as %252527)
+        decoded = unquote_plus(text)
+        if decoded == text:
+            break
+        text = decoded
+    text = html.unescape(text).lower()
+    return re.sub(r"/\*.*?\*/", " ", text)  # inline SQL comment used as a space: '/**/or/**/1=1
 
 
 def match(raw: bytes) -> tuple[str, str] | None:
