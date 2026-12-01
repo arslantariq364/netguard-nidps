@@ -41,7 +41,10 @@ thing modules share. Each member can build and test their module against them al
 ## Design decisions (and the problem each one solves)
 
 1. **Ingress-only analysis.** The host routes between bridges, so an attack packet is captured on
-   `ng-inet` *and* again on `ng-dmz`. Each packet is analysed only on the bridge whose subnet holds its source.
+   `ng-inet` *and* again on `ng-dmz`. A packet whose source is in a sniffed bridge's subnet is analysed only
+   on that bridge. A packet from any other source (internet hosts, spoofed or random sources) is analysed on
+   the first bridge it is seen on; an identical copy (same IP id, addresses, ports, flags, length) seen on
+   another bridge within 1 s is skipped.
 2. **Cooldown per (rule, attacker, severity) = 1 s.** An ongoing attack re-alerts once a second.
    Two HIGH alerts (40 + 40) block the attacker about 1 s after the first alert, while the dashboard gets one alert per second, not thousands.
 3. **Escalation.** Real nmap scanned 1,000 ports in 0.19 s, faster than any cooldown. Over 100 ports
@@ -65,6 +68,7 @@ thing modules share. Each member can build and test their module against them al
 
 - Spoofed-source floods (`hping3 --rand-source`) cannot be blocked per IP. They raise a "distributed" alert only.
 - Encrypted traffic (HTTPS, SSH contents) is not inspected, only its connection pattern (proposal scope).
-- Python capture loses packets above roughly 20k packets/s. Measured runs use 1,000/s, and the dashboard shows capture drops.
+- Python capture loses packets at high rates: Scapy dissects each frame in the capture thread (a few thousand
+  packets/s measured on a laptop, more on faster CPUs). Measured runs use 1,000/s, and the dashboard shows capture drops.
 - A web attack split across two TCP segments is not reassembled. This is fine for lab requests, which fit in one segment.
 - An office PC that changes its IP within 60 s would look like ARP spoofing (the multi-IP signal).

@@ -20,13 +20,25 @@ class InterfaceConfig:
     name: str
     subnet: str | None = None
 
+    def __post_init__(self) -> None:
+        # Parse once and fail loudly: a typo like "198.51.100.0/33" used to make contains()
+        # return False for every packet, silently blinding that interface.
+        try:
+            self._net = ipaddress.ip_network(self.subnet, strict=False) if self.subnet else None
+        except ValueError as exc:
+            raise ValueError(f"capture interface {self.name!r}: bad subnet {self.subnet!r}: {exc}") from None
+
     def contains(self, ip: str | None) -> bool:
-        if not self.subnet or ip is None:
+        if self._net is None or ip is None:
             return True
         try:
-            return ipaddress.ip_address(ip) in ipaddress.ip_network(self.subnet, strict=False)
+            return ipaddress.ip_address(ip) in self._net
         except ValueError:
             return False
+
+    def owns(self, ip: str | None) -> bool:
+        """True only when this interface has a subnet and ip is inside it."""
+        return self._net is not None and ip is not None and self.contains(ip)
 
 
 @dataclass

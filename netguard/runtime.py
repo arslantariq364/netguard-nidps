@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Any
 
 from .api.hub import Hub
@@ -54,6 +54,7 @@ class NetGuard:
         self.ingress_skipped = 0
         self.decode_errors = 0
         self._capture_lost_logged = False
+        self._recent_foreign: OrderedDict[tuple, tuple[float, str]] = OrderedDict()
         self.sniffer = None  # set by __main__ in live mode
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -74,13 +75,35 @@ class NetGuard:
             print(f"  {s.describe()}", flush=True)
         return self.handle_packet(s)
 
+    FOREIGN_DEDUP_S = 1.0  # a routed copy reaches the next bridge within microseconds
+    FOREIGN_MAX = 50_000
+
     def _is_ingress(self, s: PacketSummary) -> bool:
-        """A packet routed between two lab bridges is captured on both. Only analyse the copy
-        on the bridge where it entered (the one whose subnet holds its source IP)."""
+        """A packet routed between two lab bridges is captured on both; analyse it only once.
+
+        - Source inside a sniffed bridge's subnet: analyse only the copy on that bridge.
+        - Source in no sniffed subnet (internet hosts beyond the lab range, spoofed or random
+          sources such as hping3 --rand-source, 0.0.0.0): analyse the first copy and skip an
+          identical copy (same IP id, addresses, ports, flags, length) seen on another bridge
+          within 1 s. Before, these packets were all thrown away as "duplicates", so a
+          spoofed-source flood was invisible.
+        """
         iface = self.ifaces.get(s.iface or "")
-        if iface is None or s.proto == "ARP":
+        if iface is None or iface.subnet is None or s.proto == "ARP":
             return True
-        return iface.contains(s.src_ip)
+        if iface.owns(s.src_ip):
+            return True
+        if any(i.owns(s.src_ip) for i in self.ifaces.values()):
+            return False  # its own bridge's copy is the one analysed
+        key = (s.src_ip, s.dst_ip, s.ip_id, s.proto, s.sport, s.dport, s.tcp_flags, s.icmp_type, s.length)
+        seen = self._recent_foreign.get(key)
+        if seen is not None and seen[1] != iface.name and abs(s.ts - seen[0]) < self.FOREIGN_DEDUP_S:
+            return False
+        self._recent_foreign[key] = (s.ts, iface.name)
+        self._recent_foreign.move_to_end(key)
+        if len(self._recent_foreign) > self.FOREIGN_MAX:
+            self._recent_foreign.popitem(last=False)
+        return True
 
     def handle_packet(self, s: PacketSummary) -> list[Alert]:
         if not self._is_ingress(s):
@@ -156,13 +179,18 @@ class NetGuard:
         return data
 
     def _tick_loop(self) -> None:
-        next_t = int(time.time()) + 1
-        while not self._stop.wait(max(0.0, next_t - time.time())):
+        # Sleep on the monotonic clock: if the wall clock steps back (NTP, resume from suspend)
+        # the ticker would otherwise stall, and auto-unblock with it; a step forward would cause
+        # a burst of catch-up ticks. The wall clock is only used for the time handed to tick().
+        next_m = time.monotonic() + 1
+        while not self._stop.wait(max(0.0, next_m - time.monotonic())):
             try:
-                self.tick(float(next_t))
+                self.tick(float(int(time.time())))
             except Exception:
                 log.exception("tick failed")
-            next_t += 1
+            next_m += 1
+            if next_m < time.monotonic():  # fell far behind (debugger, suspend): don't burst
+                next_m = time.monotonic() + 1
 
     def start(self) -> None:
         if self.writer:

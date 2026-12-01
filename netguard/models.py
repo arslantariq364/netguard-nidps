@@ -50,9 +50,10 @@ class PacketSummary:
     src_ip: str | None = None
     dst_ip: str | None = None
     ttl: int | None = None
+    ip_id: int | None = None  # IP identification: tells two copies of one routed packet apart
     sport: int | None = None
     dport: int | None = None
-    # TCP flags in Scapy order (F S R P A U E C), e.g. "S", "SA", "A", "F", "", "FPU".
+    # TCP flags in Scapy order (F S R P A U E C N), e.g. "S", "SA", "A", "F", "", "FPU".
     tcp_flags: str | None = None
     icmp_type: int | None = None
     arp_op: int | None = None  # 1 = who-has (request), 2 = is-at (reply)
@@ -64,13 +65,13 @@ class PacketSummary:
 
     @property
     def flags(self) -> str:
-        """TCP flags without the two ECN bits (E = ECE, C = CWR).
+        """TCP flags without the three ECN bits (E = ECE, C = CWR, N = NS / AccECN).
 
         ECN only signals congestion; it does not change what a packet *is*. Clients may send
-        their SYN as "SEC", and an attacker can add E/C on purpose so that a check like
+        their SYN as "SEC", and an attacker can add E/C/N on purpose so that a check like
         `tcp_flags == "S"` misses the scan. Rules compare `p.flags` instead.
         """
-        return (self.tcp_flags or "").replace("E", "").replace("C", "")
+        return "".join(c for c in (self.tcp_flags or "") if c not in "ECN")
 
     def describe(self) -> str:
         """One readable line, e.g. 'TCP 10.0.0.5:51234 -> 93.184.216.34:443 [S] 60 B'
