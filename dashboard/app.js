@@ -4,12 +4,12 @@
 "use strict";
 
 const PROTOS = ["TCP", "UDP", "ICMP", "ARP", "OTHER"];
-const PROTO_COLOURS = { TCP: "#22d3ee", UDP: "#a78bfa", ICMP: "#fbbf24", ARP: "#34d399", OTHER: "#94a3b8" };
+const PROTO_COLOURS = { TCP: "#0369a1", UDP: "#6d28d9", ICMP: "#a16207", ARP: "#047857", OTHER: "#475569" };
 const SEV = {
-  LOW: "bg-sky-500/15 text-sky-300",
-  MEDIUM: "bg-amber-500/15 text-amber-300",
-  HIGH: "bg-red-500/15 text-red-300",
-  CRITICAL: "bg-fuchsia-500/20 text-fuchsia-300",
+  LOW: "bg-sky-100 text-sky-800",
+  MEDIUM: "bg-amber-100 text-amber-800",
+  HIGH: "bg-red-100 text-red-800",
+  CRITICAL: "bg-fuchsia-100 text-fuchsia-800",
 };
 const MAX_FEED = 100;
 const POINTS = 60;
@@ -36,7 +36,7 @@ async function api(path, opts = {}) {
 }
 
 function toast(text, kind = "info") {
-  const colours = { info: "bg-slate-800", block: "bg-red-600", ok: "bg-emerald-600", err: "bg-amber-600" };
+  const colours = { info: "bg-slate-800", block: "bg-red-700", ok: "bg-emerald-700", err: "bg-amber-800" };
   const t = el("div", `${colours[kind]} text-white text-sm rounded-lg shadow-lg px-4 py-2 max-w-sm`, text);
   $("toasts").appendChild(t);
   setTimeout(() => t.remove(), 4000);
@@ -73,10 +73,10 @@ const chart = new Chart($("traffic"), {
     animation: false, responsive: true, maintainAspectRatio: false,
     interaction: { mode: "index", intersect: false },
     scales: {
-      x: { ticks: { color: "#64748b", maxTicksLimit: 7 }, grid: { color: "#1e293b" } },
-      y: { beginAtZero: true, ticks: { color: "#64748b" }, grid: { color: "#1e293b" } },
+      x: { ticks: { color: "#475569", maxTicksLimit: 7 }, grid: { color: "#e2e8f0" } },
+      y: { beginAtZero: true, ticks: { color: "#475569" }, grid: { color: "#e2e8f0" } },
     },
-    plugins: { legend: { labels: { color: "#cbd5e1", boxWidth: 12 } } },
+    plugins: { legend: { labels: { color: "#334155", boxWidth: 12 } } },
   },
 });
 
@@ -95,16 +95,16 @@ function alertRow(a, flash) {
   top.append(
     el("span", `text-[11px] font-semibold px-2 py-0.5 rounded ${SEV[a.severity] || ""}`, a.severity),
     el("span", "font-medium", a.attack),
-    el("span", "text-xs text-slate-400", `${a.src_ip || a.src_mac || "?"} → ${a.dst_ip || "?"}`),
-    el("span", "ml-auto text-xs text-slate-500", fmtTime(a.ts)),
+    el("span", "text-xs text-slate-600", `${a.src_ip || a.src_mac || "?"} → ${a.dst_ip || "?"}`),
+    el("span", "ml-auto text-xs text-slate-600", fmtTime(a.ts)),
   );
-  const mid = el("div", "text-xs text-slate-400 mt-1 break-all", a.evidence);
+  const mid = el("div", "text-xs text-slate-600 mt-1 break-all", a.evidence);
   const bottom = el("div", "flex items-center gap-3 mt-1 text-xs");
-  bottom.append(el("span", "text-slate-500", `risk ${a.risk_score}`),
-    el("span", a.action.startsWith("BLOCKED") ? "text-red-400 font-medium" : "text-slate-500", a.action),
+  bottom.append(el("span", "text-slate-600", `risk ${a.risk_score}`),
+    el("span", a.action.startsWith("BLOCKED") ? "text-red-700 font-medium" : "text-slate-600", a.action),
     el("span", "text-slate-600", a.layer));
   if (a.cisco_acl) {
-    const b = el("button", "ml-auto text-cyan-400 hover:text-cyan-300", "copy ACL");
+    const b = el("button", "ml-auto text-emerald-700 hover:text-emerald-900", "copy ACL");
     b.onclick = () => copyText(a.cisco_acl);
     bottom.append(b);
   }
@@ -160,14 +160,14 @@ function renderScores(scores) {
   $("scores-empty").hidden = scores.length > 0;
   const top = scores[0];
   $("k-risk").textContent = top ? top.score : 0;
-  $("k-risk").className = "text-2xl font-semibold mt-1 " + (!top ? "" : top.score >= 70 ? "text-red-400" : top.score >= 35 ? "text-amber-300" : "");
+  $("k-risk").className = "text-2xl font-semibold mt-1 " + (!top ? "" : top.score >= 70 ? "text-red-700" : top.score >= 35 ? "text-amber-800" : "");
   $("k-risk-who").textContent = top ? `${hostOf(top.key)} · ${top.last_attack}` : "–";
   for (const s of scores.slice(0, 8)) {
     const colour = s.score >= 70 ? "bg-red-500" : s.score >= 35 ? "bg-amber-400" : "bg-sky-500";
     const li = el("li");
     const row = el("div", "flex justify-between text-xs mb-1");
-    row.append(el("span", "font-mono", hostOf(s.key)), el("span", "text-slate-400", `${s.score} · ${s.last_attack}`));
-    const bar = el("div", "h-2 rounded bg-slate-800 overflow-hidden");
+    row.append(el("span", "font-mono", hostOf(s.key)), el("span", "text-slate-600", `${s.score} · ${s.last_attack}`));
+    const bar = el("div", "h-2 rounded bg-slate-100 overflow-hidden");
     const fill = el("div", `h-full ${colour}`);
     fill.style.width = `${Math.min(100, s.score)}%`;
     bar.append(fill);
@@ -186,22 +186,22 @@ function renderBlocks() {
   for (const b of list) {
     const tr = el("tr");
     const host = el("td", "py-2 pr-2 font-mono text-xs");
-    host.append(el("div", "", b.value), el("div", "text-[10px] text-slate-500 uppercase", b.kind));
+    host.append(el("div", "", b.value), el("div", "text-[10px] text-slate-600 uppercase", b.kind));
     const left = Math.max(0, Math.round(b.expires_at - Date.now() / 1000));
     const actions = el("td", "text-right whitespace-nowrap");
-    const unblock = el("button", "text-xs bg-slate-800 hover:bg-slate-700 rounded px-2 py-1 mr-1", "Unblock");
+    const unblock = el("button", "text-xs bg-slate-100 hover:bg-slate-200 rounded px-2 py-1 mr-1", "Unblock");
     unblock.onclick = async () => {
       try { await api(`/api/blocks/${encodeURIComponent(b.key)}/unblock`, { method: "POST" }); }
       catch (e) { toast(`Unblock failed: ${e.message}`, "err"); }
     };
     actions.append(unblock);
     if (b.cisco_acl) {
-      const copy = el("button", "text-xs bg-cyan-700 hover:bg-cyan-600 rounded px-2 py-1", "Copy ACL");
+      const copy = el("button", "text-xs bg-emerald-700 hover:bg-emerald-700 rounded px-2 py-1", "Copy ACL");
       copy.onclick = () => copyText(b.cisco_acl);
       actions.append(copy);
     }
-    tr.append(host, el("td", "pr-2 text-xs text-slate-300", b.reason),
-      el("td", "pr-2 text-xs text-slate-400", `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`), actions);
+    tr.append(host, el("td", "pr-2 text-xs text-slate-700", b.reason),
+      el("td", "pr-2 text-xs text-slate-600", `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`), actions);
     tbody.append(tr);
   }
 }
@@ -228,11 +228,11 @@ async function search(ev) {
     for (const a of rows) {
       const tr = el("tr", "align-top");
       tr.title = a.evidence;
-      tr.append(el("td", "py-1.5 pr-3 text-xs text-slate-400 whitespace-nowrap", new Date(a.ts * 1000).toLocaleString([], { hour12: false })),
+      tr.append(el("td", "py-1.5 pr-3 text-xs text-slate-600 whitespace-nowrap", new Date(a.ts * 1000).toLocaleString([], { hour12: false })),
         el("td", "pr-3", a.attack),
         (() => { const td = el("td", "pr-3"); td.append(el("span", `text-[11px] px-1.5 py-0.5 rounded ${SEV[a.severity] || ""}`, a.severity)); return td; })(),
         el("td", "pr-3 font-mono text-xs", a.src_ip || a.src_mac || "–"), el("td", "pr-3 font-mono text-xs", a.dst_ip || "–"),
-        el("td", "pr-3", a.risk_score), el("td", "text-xs text-slate-400", a.action));
+        el("td", "pr-3", a.risk_score), el("td", "text-xs text-slate-600", a.action));
       tbody.append(tr);
     }
     $("hist-count").textContent = `${rows.length} alert${rows.length === 1 ? "" : "s"}`;
@@ -250,7 +250,7 @@ function renderStats(s) {
   $("k-drops").textContent = `capture drops ${fmtNum(s.capture_dropped || 0)} · rate-limited ${fmtNum(s.alerts_rate_limited)}`;
   $("mode").textContent = `mode ${s.mode}`;
   $("fw").textContent = `firewall ${s.firewall}`;
-  $("fw").className = "px-2.5 py-1 rounded-full " + (s.firewall === "iptables" ? "bg-emerald-900/60 text-emerald-300" : "bg-amber-900/50 text-amber-300");
+  $("fw").className = "px-2.5 py-1 rounded-full " + (s.firewall === "iptables" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800");
   $("db").textContent = `db ${s.database}${s.db_errors ? ` (${s.db_errors} errors)` : ""}`;
   const u = s.uptime_s;
   $("uptime").textContent = `up ${Math.floor(u / 3600)}h ${Math.floor((u % 3600) / 60)}m ${u % 60}s`;
@@ -263,7 +263,7 @@ function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onopen = () => {
     retry = 1000;
-    $("conn-dot").className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+    $("conn-dot").className = "w-2 h-2 rounded-full bg-emerald-600 animate-pulse";
     $("conn-text").textContent = "live";
     loadInitial();
   };
