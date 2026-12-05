@@ -77,6 +77,19 @@ def poll_alerts(start: float, rule_id: str, expect_block: bool, wait: float) -> 
     return alerts
 
 
+def missing_containers(names: list[str], with_normal: bool) -> list[str] | None:
+    """Return the lab containers these runs need that are not running (None if Docker is unusable)."""
+    needed = {MATRIX[n][0] for n in names} | ({"ng-client"} if with_normal else set())
+    try:
+        out = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True,
+                             timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return sorted(needed - set(out.stdout.split()))
+
+
 def run_once(name: str, run: int, wait: float) -> dict:
     container, cmd, rule_id, expect_block = MATRIX[name]
     row = {"attack": name, "run": run, "rule_id": rule_id, "detected": False, "detect_latency_s": "",
@@ -164,6 +177,16 @@ def main() -> int:
         print("NetGuard API not reachable on :8000. Start it: sudo .venv/bin/python -m netguard run")
         return 1
 
+    names = args.only or list(MATRIX)
+    missing = missing_containers(names, args.normal_minutes > 0)
+    if missing is None:
+        print("Cannot run 'docker ps'. Is Docker running, and is your user in the docker group?")
+        return 1
+    if missing:
+        print(f"Lab containers not running: {', '.join(missing)}. "
+              "Start the lab: cd lab && docker compose up -d && sudo ./setup_host.sh")
+        return 1
+
     RESULTS.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     csv_path = RESULTS / f"test_matrix_{stamp}.csv"
@@ -175,7 +198,7 @@ def main() -> int:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
         try:
-            for name in args.only or list(MATRIX):
+            for name in names:
                 for run in range(1, args.runs + 1):
                     row = run_once(name, run, args.wait)
                     rows.append(row)
