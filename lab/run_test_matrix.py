@@ -26,6 +26,7 @@ import statistics
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,7 @@ from pathlib import Path
 API = "http://127.0.0.1:8000"
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "results"
+ATTACK_TIMEOUT_S = 300
 
 # name -> (container, command, expected rule_id, expect a block?)
 MATRIX = {
@@ -55,34 +57,57 @@ def api(path: str, method: str = "GET"):
         return json.loads(r.read() or b"null")
 
 
-def run_once(name: str, run: int, wait: float) -> dict:
-    container, cmd, rule_id, expect_block = MATRIX[name]
-    api("/api/reset", "POST")
-    time.sleep(1.5)
-    start = time.time()
-    proc = subprocess.run(["docker", "exec", container, *cmd], capture_output=True, text=True, timeout=300)
+def poll_alerts(start: float, rule_id: str, expect_block: bool, wait: float) -> list[dict]:
+    """Poll the API until the expected alert (and block, if expected) shows up or `wait` runs out.
+
+    A failed request (e.g. NetGuard busy or restarting) is retried instead of ending the matrix.
+    """
     deadline = time.time() + wait
     alerts: list[dict] = []
     while time.time() < deadline:
-        alerts = [a for a in api(f"/api/alerts?since={start}&rule_id={rule_id}&limit=500")]
+        try:
+            alerts = api(f"/api/alerts?since={start}&rule_id={rule_id}&limit=500")
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
         if alerts and (not expect_block or any(a["action"].startswith("BLOCKED") for a in alerts)):
             break
         time.sleep(0.5)
-    alerts.sort(key=lambda a: a["ts"])
+    return alerts
+
+
+def run_once(name: str, run: int, wait: float) -> dict:
+    container, cmd, rule_id, expect_block = MATRIX[name]
+    row = {"attack": name, "run": run, "rule_id": rule_id, "detected": False, "detect_latency_s": "",
+           "blocked": False, "block_latency_s": "", "alerts": 0, "evidence": "", "exit_code": "",
+           "error": ""}
+    try:
+        api("/api/reset", "POST")
+    except (urllib.error.URLError, OSError) as e:
+        row["error"] = f"reset failed: {e}"
+        return row
+    time.sleep(1.5)
+    start = time.time()
+    try:
+        proc = subprocess.run(["docker", "exec", container, *cmd], capture_output=True, text=True,
+                              timeout=ATTACK_TIMEOUT_S)
+        row["exit_code"] = proc.returncode  # some tools (e.g. hydra) exit non-zero on success
+    except subprocess.TimeoutExpired:
+        # the attack may still have produced traffic: keep checking for alerts
+        row["exit_code"] = "timeout"
+        row["error"] = f"attack ran longer than {ATTACK_TIMEOUT_S} s"
+
+    alerts = sorted(poll_alerts(start, rule_id, expect_block, wait), key=lambda a: a["ts"])
     first = alerts[0] if alerts else None
     blocked = next((a for a in alerts if a["action"].startswith("BLOCKED")), None)
-    return {
-        "attack": name,
-        "run": run,
-        "rule_id": rule_id,
-        "detected": bool(first),
-        "detect_latency_s": round(first["ts"] - start, 3) if first else "",
-        "blocked": bool(blocked),
-        "block_latency_s": round(blocked["ts"] - first["ts"], 3) if blocked and first else "",
-        "alerts": len(alerts),
-        "evidence": first["evidence"] if first else "",
-        "exit_code": proc.returncode,
-    }
+    row.update(
+        detected=bool(first),
+        detect_latency_s=round(first["ts"] - start, 3) if first else "",
+        blocked=bool(blocked),
+        block_latency_s=round(blocked["ts"] - first["ts"], 3) if blocked and first else "",
+        alerts=len(alerts),
+        evidence=first["evidence"] if first else "",
+    )
+    return row
 
 
 def normal_run(minutes: float) -> dict:
@@ -111,7 +136,13 @@ def summarise(rows: list[dict], normal: dict | None, stamp: str) -> str:
         hit += len(det)
         lines.append(f"| {name} | {len(rs)} | {len(det)} | {len(det) / len(rs):.0%} | "
                      f"{statistics.median(dl) if dl else '–'} | {len(blk)} | {statistics.median(bl) if bl else '–'} |")
-    lines.append(f"\nOverall detection rate: **{hit}/{total} = {hit / total:.1%}** (target ≥ 90%)")
+    if total:
+        lines.append(f"\nOverall detection rate: **{hit}/{total} = {hit / total:.1%}** (target ≥ 90%)")
+    else:
+        lines.append("\nNo attack runs finished.")
+    failed = [r for r in rows if r.get("error")]
+    if failed:
+        lines.append(f"\nRuns with errors: {len(failed)} (see the `error` column in the CSV)")
     if normal:
         lines.append(f"\nNormal traffic: {normal['minutes']:g} min, {normal['packets']} packets, "
                      f"**{normal['alerts']} alerts** {normal['attacks'] or ''} (target: 0, ≤ 5%)")
