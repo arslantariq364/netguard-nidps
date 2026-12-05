@@ -7,6 +7,7 @@ Times are packet timestamps, so the same pcap always gives the same counts.
 
 from __future__ import annotations
 
+import itertools
 from collections import Counter, deque
 from collections.abc import Hashable
 
@@ -25,6 +26,8 @@ class SlidingCounter:
             if len(self._events) >= self.max_keys:
                 self.prune(ts)
             q = self._events[key] = deque()
+        if q and ts < q[-1] - self.window:  # clock stepped back: old stamps would never expire
+            q.clear()
         q.append(ts)
         cutoff = ts - self.window
         while q and q[0] <= cutoff:
@@ -47,6 +50,9 @@ class SlidingCounter:
         cutoff = now - self.window
         for key in [k for k, q in self._events.items() if not q or q[-1] <= cutoff]:
             del self._events[key]
+        if len(self._events) >= self.max_keys:  # all keys live (spoofed flood): drop oldest 10%
+            for key in list(itertools.islice(self._events, max(1, self.max_keys // 10))):
+                del self._events[key]
 
 
 class DistinctCounter:
@@ -67,9 +73,24 @@ class DistinctCounter:
             q = self._events[key] = deque()
             self._counts[key] = Counter()
         counts = self._counts[key]
+        if q and ts < q[-1][0] - self.window:  # clock stepped back
+            q.clear()
+            counts.clear()
         q.append((ts, value))
         counts[value] += 1
         cutoff = ts - self.window
+        while q and q[0][0] <= cutoff:
+            _, old = q.popleft()
+            counts[old] -= 1
+            if counts[old] <= 0:
+                del counts[old]
+        return len(counts)
+
+    def count(self, key: Hashable, now: float) -> int:
+        q = self._events.get(key)
+        if not q:
+            return 0
+        counts, cutoff = self._counts[key], now - self.window
         while q and q[0][0] <= cutoff:
             _, old = q.popleft()
             counts[old] -= 1
@@ -89,3 +110,7 @@ class DistinctCounter:
         for key in [k for k, q in self._events.items() if not q or q[-1][0] <= cutoff]:
             del self._events[key]
             del self._counts[key]
+        if len(self._events) >= self.max_keys:
+            for key in list(itertools.islice(self._events, max(1, self.max_keys // 10))):
+                del self._events[key]
+                del self._counts[key]

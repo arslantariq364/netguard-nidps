@@ -22,6 +22,7 @@ from ...models import Alert, PacketSummary
 from .base import Rule
 
 REVERSE_ZONES = (".in-addr.arpa", ".ip6.arpa")
+LOCAL_ZONES = (".local",)  # mDNS service names (RFC 6762): LAN device names, never leave the link
 
 
 def shannon_entropy(text: str) -> float:
@@ -48,7 +49,7 @@ class DnsTunnelRule(Rule):
 
     def process(self, p: PacketSummary) -> list[Alert]:
         name = p.dns_qname
-        if not name or name.lower().endswith(REVERSE_ZONES):
+        if not name or name.lower().endswith(REVERSE_ZONES + LOCAL_ZONES) or p.dport == 5353:
             return []
         reason = None
         if len(name) > self.max_len:

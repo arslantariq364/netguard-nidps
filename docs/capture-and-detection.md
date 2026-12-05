@@ -46,7 +46,7 @@ Which card is used:
 `--show-packets` prints every `PacketSummary` as one line, so you can watch this step.
 
 The decoder keeps TCP flags exactly as on the wire (`SEC` for a SYN with the ECN bits), but rules
-compare `p.flags`, which drops the two ECN bits. Otherwise an attacker could add them to hide a scan.
+compare `p.flags`, which drops the three ECN bits (E, C and N/NS). Otherwise an attacker could add them to hide a scan.
 The zero padding of short Ethernet frames is cut off, so rules see only the bytes the sender sent.
 
 ### 3. Detect (`netguard/detect/`)

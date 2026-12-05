@@ -17,7 +17,7 @@ filter "ip or arp" already drops those in the kernel; the check here covers repl
 
 from __future__ import annotations
 
-from scapy.layers.dns import DNS, DNSQR
+from scapy.layers.dns import DNS
 from scapy.layers.inet import ICMP, IP, TCP, UDP
 from scapy.layers.l2 import ARP, Ether
 from scapy.packet import Packet, Padding
@@ -37,8 +37,9 @@ def decode(pkt: Packet, iface: str | None = None, payload_bytes: int = 1024) -> 
         read_ethernet(pkt[Ether], s)
 
     if pkt.haslayer(ARP):
-        read_arp(pkt[ARP], s)
-        return s
+        # Only Ethernet/IPv4 ARP is analysed. A malformed one (hwlen 8, IPv6 ptype) would
+        # otherwise give a garbage "MAC" that ends up in the ARP table and as a block key.
+        return s if read_arp(pkt[ARP], s) else None
 
     if not pkt.haslayer(IP):
         return None
@@ -62,8 +63,13 @@ def read_ethernet(eth: Ether, s: PacketSummary) -> None:
     s.dst_mac = eth.dst.lower() if eth.dst else None
 
 
-def read_arp(arp: ARP, s: PacketSummary) -> None:
-    """L2 ARP: "IP psrc is at MAC hwsrc" (op 2 = reply / is-at, op 1 = request / who-has)."""
+def read_arp(arp: ARP, s: PacketSummary) -> bool:
+    """L2 ARP: "IP psrc is at MAC hwsrc" (op 2 = reply / is-at, op 1 = request / who-has).
+
+    Returns False (packet ignored) unless it is Ethernet + IPv4 ARP: 6-byte MACs, 4-byte IPs.
+    """
+    if arp.hwlen != 6 or arp.plen != 4 or arp.ptype != 0x0800:
+        return False
     s.proto = "ARP"
     s.arp_op = int(arp.op)
     s.arp_psrc = arp.psrc
@@ -71,6 +77,7 @@ def read_arp(arp: ARP, s: PacketSummary) -> None:
     s.arp_pdst = arp.pdst
     s.src_ip = arp.psrc
     s.dst_ip = arp.pdst
+    return True
 
 
 def read_ip(ip: IP, s: PacketSummary) -> None:
@@ -79,6 +86,7 @@ def read_ip(ip: IP, s: PacketSummary) -> None:
     s.src_ip = ip.src
     s.dst_ip = ip.dst
     s.ttl = int(ip.ttl)
+    s.ip_id = int(ip.id)
 
 
 def read_tcp(tcp: TCP, s: PacketSummary, payload_bytes: int) -> None:
@@ -91,16 +99,21 @@ def read_tcp(tcp: TCP, s: PacketSummary, payload_bytes: int) -> None:
 
 
 def read_udp(pkt: Packet, s: PacketSummary, payload_bytes: int) -> None:
-    """L4 UDP: ports. For a DNS question (qr = 0), the name asked for; otherwise the data."""
+    """L4 UDP: ports. For a DNS question (qr = 0), the name asked for; otherwise the data.
+
+    A query may carry several questions; the longest name is kept, so a tunnel can't hide its
+    random label in question 2 behind an innocent first question.
+    """
     udp = pkt[UDP]
     s.proto = "UDP"
     s.sport = int(udp.sport)
     s.dport = int(udp.dport)
-    if pkt.haslayer(DNS) and pkt[DNS].qr == 0 and pkt.haslayer(DNSQR):
-        qname = pkt[DNSQR].qname
-        if isinstance(qname, bytes):
-            qname = qname.decode(errors="replace")
-        s.dns_qname = qname.rstrip(".")  # "www.example.com." -> "www.example.com"
+    dns = pkt.getlayer(DNS)
+    questions = list(dns.qd or []) if dns is not None and dns.qr == 0 else []
+    if questions:
+        names = [q.qname.decode(errors="replace") if isinstance(q.qname, bytes) else str(q.qname)
+                 for q in questions]
+        s.dns_qname = max(names, key=len).rstrip(".")  # "www.example.com." -> "www.example.com"
     else:
         s.payload = app_data(udp, payload_bytes)
 

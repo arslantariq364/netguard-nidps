@@ -22,8 +22,9 @@ from netguard.capture.decoder import decode  # noqa: E402
 
 FIELDS = ["ip.src", "ip.dst", "tcp.srcport", "tcp.dstport", "tcp.flags", "udp.srcport", "udp.dstport",
           "icmp.type", "arp.src.proto_ipv4", "arp.src.hw_mac"]
-# tcp.flags bits -> Scapy letters (F S R P A U E C)
-BITS = [(0x01, "F"), (0x02, "S"), (0x04, "R"), (0x08, "P"), (0x10, "A"), (0x20, "U"), (0x40, "E"), (0x80, "C")]
+# tcp.flags bits -> Scapy letters (F S R P A U E C N)
+BITS = [(0x01, "F"), (0x02, "S"), (0x04, "R"), (0x08, "P"), (0x10, "A"), (0x20, "U"), (0x40, "E"), (0x80, "C"),
+        (0x100, "N")]
 
 
 def tshark_rows(pcap: str) -> list[list[str]]:

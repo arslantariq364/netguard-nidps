@@ -132,6 +132,9 @@ class Sniffer:
         self._stop.set()
         if self._worker is not None:
             self._worker.join(timeout=2)
+            if self._worker.is_alive():  # e.g. stuck in an iptables call: say so, don't hide it
+                log.warning("detector thread still busy after 2 s; %d queued packets discarded",
+                            self.queue.qsize())
 
     @property
     def backlog(self) -> int:

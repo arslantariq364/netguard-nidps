@@ -74,7 +74,7 @@ class DetectionEngine:
         who = alert.block_key or alert.src_ip or alert.dst_ip or "-"
         key = (rule.rule_id, alert.attack, who, alert.severity)
         last = self._last_alert.get(key)
-        if last is not None and alert.ts - last < rule.cfg.cooldown_s:
+        if last is not None and 0 <= alert.ts - last < rule.cfg.cooldown_s:
             return True
         self._last_alert[key] = alert.ts
         return False
