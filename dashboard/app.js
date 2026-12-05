@@ -15,7 +15,7 @@ const MAX_FEED = 100;
 const POINTS = 60;
 
 const $ = (id) => document.getElementById(id);
-const state = { blocks: new Map(), latencies: [], alerts: 0 };
+const state = { blocks: new Map(), latencies: [], feed: [] };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -112,11 +112,34 @@ function alertRow(a, flash) {
   return li;
 }
 
+function filterFeed() {
+  const query = $("feed-query").value.trim().toLowerCase();
+  const severity = $("feed-severity").value;
+  let visible = 0;
+  for (const { alert, row } of state.feed) {
+    const searchable = [alert.attack, alert.src_ip, alert.src_mac, alert.dst_ip, alert.evidence]
+      .join(" ").toLowerCase();
+    row.hidden = Boolean((severity && alert.severity !== severity) || !searchable.includes(query));
+    if (!row.hidden) visible++;
+  }
+  const total = state.feed.length;
+  $("feed-count").textContent = `${visible} of ${total} alerts`;
+  $("feed-empty").hidden = visible > 0;
+  $("feed-empty").textContent = total ? "No live alerts match these filters." : "Waiting for alerts…";
+}
+
+function clearFeed() {
+  state.feed = [];
+  $("feed").replaceChildren();
+  filterFeed();
+}
+
 function addAlert(a, live) {
-  const feed = $("feed");
-  feed.prepend(alertRow(a, live));
-  while (feed.children.length > MAX_FEED) feed.lastChild.remove();
-  $("feed-empty").hidden = true;
+  const row = alertRow(a, live);
+  state.feed.unshift({ alert: a, row });
+  $("feed").prepend(row);
+  if (state.feed.length > MAX_FEED) state.feed.pop().row.remove();
+  if (live) filterFeed();
   if (live) {
     // O5 measurement: how long from the packet that triggered the alert to it appearing here.
     const latency = Date.now() / 1000 - a.ts;
@@ -188,14 +211,18 @@ async function refreshAcl() {
 }
 
 // ---------------------------------------------------------------- history search
+let historyRequest = 0;
 async function search(ev) {
   if (ev) ev.preventDefault();
+  const request = ++historyRequest;
+  $("hist-count").textContent = "Searching…";
   const f = new FormData($("search"));
   const q = new URLSearchParams({ limit: "500" });
   for (const k of ["attack", "ip", "severity"]) if (f.get(k)) q.set(k, f.get(k));
   if (f.get("minutes")) q.set("since", String(Date.now() / 1000 - Number(f.get("minutes")) * 60));
   try {
     const rows = await api(`/api/alerts?${q}`);
+    if (request !== historyRequest) return;
     const tbody = $("history");
     tbody.replaceChildren();
     for (const a of rows) {
@@ -210,7 +237,9 @@ async function search(ev) {
     }
     $("hist-count").textContent = `${rows.length} alert${rows.length === 1 ? "" : "s"}`;
   } catch (e) {
-    $("hist-count").textContent = `search failed: ${e.message}`;
+    if (request !== historyRequest) return;
+    $("history").replaceChildren();
+    $("hist-count").textContent = `Search failed: ${e.message}`;
   }
 }
 
@@ -274,9 +303,9 @@ async function loadInitial() {
     const [alerts, blocks, scores, traffic] = await Promise.all([
       api("/api/alerts?limit=50"), api("/api/blocks"), api("/api/scores"), api(`/api/traffic?seconds=${POINTS}`),
     ]);
-    $("feed").replaceChildren();
+    clearFeed();
     alerts.slice().reverse().forEach((a) => addAlert(a, false));
-    $("feed-empty").hidden = alerts.length > 0;
+    filterFeed();
     state.blocks = new Map(blocks.map((b) => [b.key, b]));
     renderBlocks();
     renderScores(scores);
@@ -292,5 +321,8 @@ async function loadInitial() {
 
 $("search").addEventListener("submit", search);
 $("copy-acl").onclick = () => copyText($("acl").textContent);
-$("clear-feed").onclick = () => { $("feed").replaceChildren(); $("feed-empty").hidden = false; };
+$("clear-feed").onclick = clearFeed;
+$("feed-query").addEventListener("input", filterFeed);
+$("feed-severity").addEventListener("change", filterFeed);
+filterFeed();
 connect();
