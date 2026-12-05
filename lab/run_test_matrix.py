@@ -35,6 +35,8 @@ API = "http://127.0.0.1:8000"
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "results"
 ATTACK_TIMEOUT_S = 300
+CSV_FIELDS = ["attack", "run", "rule_id", "detected", "detect_latency_s", "blocked", "block_latency_s",
+              "alerts", "evidence", "exit_code", "error"]
 
 # name -> (container, command, expected rule_id, expect a block?)
 MATRIX = {
@@ -164,26 +166,36 @@ def main() -> int:
 
     RESULTS.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    rows = []
-    for name in args.only or list(MATRIX):
-        for run in range(1, args.runs + 1):
-            row = run_once(name, run, args.wait)
-            rows.append(row)
-            print(f"{name:<15} run {run:>2}: detected={row['detected']!s:<5} "
-                  f"detect={row['detect_latency_s']!s:<7} blocked={row['blocked']!s:<5} "
-                  f"alert→block={row['block_latency_s']}", flush=True)
-    normal = normal_run(args.normal_minutes) if args.normal_minutes > 0 else None
-
     csv_path = RESULTS / f"test_matrix_{stamp}.csv"
+    rows: list[dict] = []
+    normal = None
+    # Each row is written (and flushed) as soon as its run ends, so Ctrl-C or a crash
+    # part-way through a multi-hour matrix keeps every finished run.
     with csv_path.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
-        w.writerows(rows)
+        try:
+            for name in args.only or list(MATRIX):
+                for run in range(1, args.runs + 1):
+                    row = run_once(name, run, args.wait)
+                    rows.append(row)
+                    w.writerow(row)
+                    f.flush()
+                    print(f"{name:<15} run {run:>2}: detected={row['detected']!s:<5} "
+                          f"detect={row['detect_latency_s']!s:<7} blocked={row['blocked']!s:<5} "
+                          f"alert→block={row['block_latency_s']}"
+                          + (f"  ERROR: {row['error']}" if row["error"] else ""), flush=True)
+            if args.normal_minutes > 0:
+                normal = normal_run(args.normal_minutes)
+        except KeyboardInterrupt:
+            print("\ninterrupted: writing the results collected so far", flush=True)
+        except (subprocess.TimeoutExpired, urllib.error.URLError, OSError) as e:
+            print(f"\nstopped early ({e}): writing the results collected so far", flush=True)
+
     md = summarise(rows, normal, stamp)
     (RESULTS / f"summary_{stamp}.md").write_text(md)
     print("\n" + md + f"\nsaved {csv_path.relative_to(ROOT)}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
