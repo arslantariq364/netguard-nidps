@@ -56,6 +56,14 @@ The demo runs the real dashboard and replays attacks recorded in our lab with th
 (nmap, hping3, hydra, arpspoof, curl, dig) through the real detector, risk score, database and ACL
 generator, in a loop. The firewall runs in dry-run mode (commands printed, not applied).
 
+## Try it in the browser (nothing to install)
+
+**https://netguard-nidps.vercel.app** is the cloud attack lab: launch any of the attacks with a
+dummy source address, from the page or with `curl`, and watch the same rules, risk score and
+responder detect and block it. It runs on Vercel and stores its data in Neon PostgreSQL.
+Packet capture is the one simulated step. Details, terminal commands and the database design:
+[cloud/README.md](cloud/README.md).
+
 ## Live on your own computer (no Docker)
 
 Capture real packets from your own Wi-Fi or Ethernet card and run every detection rule on them:
