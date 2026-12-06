@@ -907,7 +907,10 @@ P("<b>Idea.</b> ARP has no passwords, so anyone can send “192.168.1.1 is at <i
 func(R + "arp_spoof.py", "ArpSpoofRule.__init__", "creates the notebook (table) and writes the static bindings into it.",
      steps=[f"relearn_after = {p('arp_spoof', 'relearn_after_s')} s, multi_ip_window = {p('arp_spoof', 'multi_ip_window_s')} s.",
             "Static bindings come from config.yaml plus the extra ones from the engine (lab gateways, your router).",
-            "Each entry is a Binding(mac, last_seen, static)."], title="ArpSpoofRule.__init__()")
+            "Each entry is a Binding(mac, last_seen, static).",
+            "The same table is also kept backwards (ips_of: MAC → its IPs), so “which IPs does this MAC own?” "
+            "is one lookup. At most 50,000 entries: when full, the learned entries silent longest are "
+            "forgotten (static ones never are)."], title="ArpSpoofRule.__init__()")
 func(R + "arp_spoof.py", "ArpSpoofRule.process", "compares each ARP claim with the notebook.",
      steps=["Ignore non-ARP, missing fields, or claims for 0.0.0.0 (ARP probes, RFC 5227).",
             f"<b>IP not in the notebook.</b> Does the same MAC own another (non-static) IP, seen in the last {p('arp_spoof', 'multi_ip_window_s')} s? "
@@ -1205,6 +1208,7 @@ DESC = {
     "SlidingCounter.prune": "Delete keys with no recent events (memory guard).",
     "DistinctCounter": "How many different values per key in the last N seconds.",
     "DistinctCounter.add": "Add (time, value); return the number of distinct values.",
+    "DistinctCounter.count": "Distinct values in the window without adding.",
     "DistinctCounter.values": "The distinct values currently in the window.",
     "DistinctCounter.reset": "Forget one key.",
     "DistinctCounter.prune": "Delete keys with no recent events (memory guard).",
@@ -1218,6 +1222,9 @@ DESC = {
     "Binding": "One IP → MAC entry with last-seen time and static flag.",
     "ArpSpoofRule": "ARP spoofing detection.", "ArpSpoofRule.__init__": "Create the IP → MAC table with static bindings.",
     "ArpSpoofRule.process": "Compare each ARP claim with the table.",
+    "ArpSpoofRule._bind": "Write “IP is at MAC” into the table and the MAC → IPs index.",
+    "ArpSpoofRule._unindex": "Remove one IP from a MAC's entry in the index.",
+    "ArpSpoofRule._make_room": "Table full: forget the learned entries silent longest (memory guard).",
     "FtpBruteForceRule": "FTP brute-force detection.", "FtpBruteForceRule.process": "“530” replies per client in 30 s; blocks the receiver.",
     "SshBruteForceRule": "SSH brute-force detection.", "SshBruteForceRule.process": "New connections to port 22 per source in 60 s.",
     "normalise": "URL-decode twice, unescape HTML, lower-case.",

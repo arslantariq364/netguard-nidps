@@ -3,6 +3,8 @@
 Each test reproduces one weakness found in the review and proves it is fixed.
 """
 
+import time
+
 import pytest
 from scapy.layers.dns import DNS, DNSQR
 from scapy.layers.inet import IP, TCP, UDP
@@ -10,6 +12,7 @@ from scapy.layers.l2 import ARP, Ether
 
 from netguard.capture.decoder import decode
 from netguard.config import InterfaceConfig, config_from_dict
+from netguard.detect.rules.arp_spoof import ArpSpoofRule
 from netguard.detect.rules.dns_tunnel import DnsTunnelRule
 from netguard.detect.rules.icmp import IcmpFloodRule
 from netguard.detect.rules.portscan import PortScanRule
@@ -109,6 +112,53 @@ def test_window_caps_live_keys():
     for i in range(100):
         d.add(i, "v", 0.0)
     assert len(d._events) <= 10
+
+
+def _arp(ip, mac, ts):
+    return pkt(proto="ARP", arp_op=2, arp_psrc=ip, arp_hwsrc=mac, arp_pdst="172.16.0.10", ts=ts,
+               src_ip=ip, dst_ip="172.16.0.10", sport=None, dport=None, tcp_flags=None)
+
+
+def _random_arp_flood(n):
+    """n ARP claims, each with a new IP and a new MAC (e.g. a flood from a spoofing tool)."""
+    return [_arp(f"10.{i >> 16 & 255}.{i >> 8 & 255}.{i & 255}",
+                 "02:00:" + ":".join(f"{i >> s & 255:02x}" for s in (24, 16, 8, 0)), i / 1000)
+            for i in range(n)]
+
+
+def test_arp_flood_stays_fast(cfg):
+    """Every new IP used to scan the whole ARP table: 20,000 fake claims took ~10 s and 40,000
+    took ~65 s, long enough to stall the detector and miss other attacks."""
+    rule = ArpSpoofRule(cfg.rule("arp_spoof"))
+    flood = _random_arp_flood(20_000)
+    start = time.perf_counter()
+    run(rule, flood)
+    assert time.perf_counter() - start < 2.0  # about 0.05 s after the fix
+
+
+def test_arp_table_is_capped_and_keeps_static_bindings(cfg):
+    gw, gw_mac = "172.16.0.1", "02:00:00:00:00:01"
+    rule = ArpSpoofRule(cfg.rule("arp_spoof"), extra_static={gw: gw_mac}, max_bindings=100)
+    assert run(rule, _random_arp_flood(1_000)) == []
+    assert len(rule.table) <= 100
+    assert rule.table[gw].static
+    # the backwards index matches the table exactly, so nothing stale is left behind
+    assert {(ip, b.mac) for ip, b in rule.table.items()} == \
+        {(ip, mac) for mac, ips in rule.ips_of.items() for ip in ips}
+    # detection still works after the flood: spoofing the gateway is caught at once
+    assert run(rule, [_arp(gw, "02:00:00:00:00:66", 2.0)])
+
+
+def test_arp_relearned_ip_no_longer_counts_for_old_mac(cfg):
+    """.30 moved from MAC A to MAC B after 5 min of silence; A then taking a new IP is just a
+    machine getting a new address, not A "claiming a second IP"."""
+    rule = ArpSpoofRule(cfg.rule("arp_spoof"))
+    a, b = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
+    assert run(rule, [_arp("172.16.0.30", a, 0), _arp("172.16.0.30", b, 400),
+                      _arp("172.16.0.40", a, 401)]) == []
+    # B does own .30 now: B claiming another IP within the window is still caught
+    alerts = rule.process(_arp("172.16.0.50", b, 402))
+    assert alerts and alerts[0].src_ip == "172.16.0.30"
 
 
 def test_future_timestamp_does_not_cause_false_flood(cfg):
