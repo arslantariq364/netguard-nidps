@@ -267,7 +267,7 @@ footer{max-width:1120px;margin:0 auto;padding:22px 24px 44px;color:var(--subtle)
 .rp-empty[hidden]{display:none}
 .rp-grid{display:grid;grid-template-columns:1.5fr 1fr 1.2fr 1fr;gap:12px;margin-top:12px}
 .rp-box{border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
-.rp-box h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--mu)}
+.rp-box h2{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--mu)}
 .rp-rules{display:flex;flex-wrap:wrap;gap:5px}
 .rp-rules span{font-size:12.5px;padding:3px 8px;border-radius:8px;border:1px solid var(--line);color:var(--mu);white-space:nowrap;transition:background .2s}
 .rp-rules span.fired{background:var(--high-soft);border-color:var(--high);color:var(--high);font-weight:600}
