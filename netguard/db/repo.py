@@ -45,9 +45,19 @@ def make_engine(url: str) -> Engine:
 
 def ip_matches(query: str, *ips: str | None) -> bool:
     """Does any of `ips` equal `query`, or fall inside it when `query` is a subnet (a.b.c.0/24)?"""
+    return _ip_matches(_parse_network(query), query, *ips)
+
+
+def _parse_network(query: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
-        net = ipaddress.ip_network(query, strict=False)
+        return ipaddress.ip_network(query, strict=False)
     except ValueError:
+        return None
+
+
+def _ip_matches(net: ipaddress.IPv4Network | ipaddress.IPv6Network | None,
+                query: str, *ips: str | None) -> bool:
+    if net is None:
         return query in ips
     for ip in ips:
         try:
@@ -175,12 +185,13 @@ class Database:
             elif "/" not in ip:
                 q = q.where((t.c.src_ip == ip) | (t.c.dst_ip == ip))
             else:  # SQLite has no IP type: filter the subnet in Python
+                network = _parse_network(ip)
                 q = q.limit(None)
                 with self.engine.connect() as c:
                     matches = []
                     with c.execute(q) as rows:
                         for row in rows:
-                            if ip_matches(ip, _alert_ip(row.src_ip), _alert_ip(row.dst_ip)):
+                            if _ip_matches(network, ip, _alert_ip(row.src_ip), _alert_ip(row.dst_ip)):
                                 matches.append(_alert_out(row))
                                 if len(matches) == limit:
                                     break
