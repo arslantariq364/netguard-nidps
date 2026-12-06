@@ -150,7 +150,8 @@ class Database:
                      attack: str | None = None, ip: str | None = None, severity: str | None = None,
                      rule_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         t = schema.alerts
-        q = select(t).order_by(t.c.ts.desc()).limit(min(max(limit, 1), 5000))
+        limit = min(max(limit, 1), 5000)
+        q = select(t).order_by(t.c.ts.desc()).limit(limit)
         if since is not None:
             q = q.where(t.c.ts >= since)
         if until is not None:
