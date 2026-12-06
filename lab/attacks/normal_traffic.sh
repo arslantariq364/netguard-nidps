@@ -2,6 +2,8 @@
 # Normal office user, for the false-alarm test (O6). Runs in ng-client (172.16.0.10).
 # Usage: normal_traffic.sh [minutes]   (default 15, as in the proposal)
 MIN=${1:-15}
+case "$MIN" in ''|*[!0-9]*) MIN=0 ;; esac   # not a number: refused below
+[ "$MIN" -ge 1 ] || { echo "usage: normal_traffic.sh [minutes, a whole number >= 1], got '$1'" >&2; exit 2; }
 END=$(( $(date +%s) + MIN * 60 ))
 WEB=http://172.16.0.66
 PAGES="/ /index.html /about.html /news.html /search?q=network+security /news.html?id=12"
