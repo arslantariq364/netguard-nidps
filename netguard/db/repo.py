@@ -148,13 +148,13 @@ class Database:
                 c.execute(insert(schema.traffic_1s), rows)
 
     def save_rules(self, cfg: Config) -> None:
+        rows = [
+            {"rule_id": rid, "enabled": r.enabled, "severity": r.severity.value,
+             "cooldown_s": r.cooldown_s, "params": r.params}
+            for rid, r in cfg.rules.items()
+        ]
         with self.engine.begin() as c:
             c.execute(delete(schema.rules))
-            rows = [
-                {"rule_id": rid, "enabled": r.enabled, "severity": r.severity.value,
-                 "cooldown_s": r.cooldown_s, "params": r.params}
-                for rid, r in cfg.rules.items()
-            ]
             if rows:
                 c.execute(insert(schema.rules), rows)
 
