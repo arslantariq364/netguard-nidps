@@ -10,14 +10,18 @@
   <script src="vendor/chart.umd.min.js"></script>
   <style>
     body { font-feature-settings: "tnum"; }
-    .flash { animation: flash 1.6s ease-out; }
-    @keyframes flash { from { background: rgba(248,113,113,.28); } to { background: transparent; } }
+    .flash { animation: flash 450ms ease-out; }
+    .live-row { animation: live-row 350ms ease-out; }
+    .risk-fill { transition: width 400ms ease-out, background-color 250ms ease-out; }
+    @keyframes live-row { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes flash { from { background: rgba(248,113,113,.22); opacity: 0.6; } to { background: transparent; } }
     .scroll-thin::-webkit-scrollbar { width: 6px; }
     .scroll-thin::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 3px; }
     [hidden] { display: none !important; }
     :focus-visible { outline: 2px solid #047857; outline-offset: 3px; }
     @media (prefers-reduced-motion: reduce) {
-      .flash, #conn-dot { animation: none; }
+      .flash, .live-row, #conn-dot { animation: none; }
+      .risk-fill { transition: none; }
     }
   </style>
 </head>
