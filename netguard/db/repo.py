@@ -164,7 +164,7 @@ class Database:
                      rule_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         t = schema.alerts
         limit = min(max(limit, 1), 5000)
-        q = select(t).order_by(t.c.ts.desc()).limit(limit)
+        q = select(t).order_by(t.c.ts.desc(), t.c.id.desc()).limit(limit)
         if since is not None:
             q = q.where(t.c.ts >= since)
         if until is not None:
@@ -217,7 +217,7 @@ class Database:
 
     def block_history(self, limit: int = 200) -> list[dict[str, Any]]:
         t = schema.blocks
-        q = select(t).order_by(t.c.blocked_at.desc()).limit(limit)
+        q = select(t).order_by(t.c.blocked_at.desc(), t.c.id.desc()).limit(limit)
         with self.engine.connect() as c:
             return [dict(r._mapping) for r in c.execute(q)]
 
