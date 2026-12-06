@@ -80,7 +80,7 @@ This replays recorded attacks into the real dashboard. It's the best way for eve
 ```bash
 git clone <repo> && cd NIDPS
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"      # Windows: .venv\Scripts\pip
-.venv/bin/pytest -q                                                # 99 tests, ~15 s
+.venv/bin/pytest -q                                                # all tests, ~15 s
 NETGUARD_DB_URL=sqlite:///netguard.db .venv/bin/python -m netguard replay \
     tests/pcaps/all_attacks.pcap --serve --realtime --speed 4
 # open http://127.0.0.1:8000/
@@ -132,6 +132,7 @@ Without the dashboard's database: `sudo NETGUARD_DB_URL=sqlite:///netguard.db .v
 | --- | --- | --- |
 | Unit tests: every rule fires above its threshold and stays quiet below | `pytest -q tests/unit/test_rules.py` | anywhere + GitHub CI |
 | Pcap replay: 11 synthetic + 9 real-tool captures, 15 min normal = 0 alerts | `pytest -q tests/unit/test_pipeline.py` | anywhere + GitHub CI |
+| Lab files agree: docker-compose.yml, config.yaml, attack scripts and test matrix name the same bridges, addresses, containers and rules; attack scripts refuse bad numbers | `pytest -q tests/unit/test_lab_consistency.py tests/unit/test_attack_scripts.py` | anywhere + GitHub CI |
 | PostgreSQL | `NETGUARD_TEST_PG_URL=postgresql+psycopg://... pytest -q` | CI job `test-postgres` |
 | Decoder vs Wireshark (O2) | `python tools/compare_wireshark.py tests/pcaps/real/real_portscan.pcap` | needs `tshark` |
 | Live test matrix (O3–O6) | `python lab/run_test_matrix.py` (10 runs per attack + 15 min normal) | demo laptop |
