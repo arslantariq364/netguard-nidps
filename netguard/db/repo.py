@@ -78,12 +78,15 @@ def _alert_row(a: Alert) -> dict[str, Any]:
     }
 
 
+def _alert_ip(value: Any) -> str | None:
+    return str(value).split("/")[0] if value is not None else None
+
+
 def _alert_out(row) -> dict[str, Any]:
     d = dict(row._mapping)
     d["time"] = datetime.fromtimestamp(d["ts"]).isoformat(timespec="seconds")
     for k in ("src_ip", "dst_ip"):
-        if d[k] is not None:
-            d[k] = str(d[k]).split("/")[0]
+        d[k] = _alert_ip(d[k])
     return d
 
 
@@ -174,8 +177,14 @@ class Database:
             else:  # SQLite has no IP type: filter the subnet in Python
                 q = q.limit(None)
                 with self.engine.connect() as c:
-                    rows = [_alert_out(r) for r in c.execute(q)]
-                return [r for r in rows if ip_matches(ip, r["src_ip"], r["dst_ip"])][:limit]
+                    matches = []
+                    with c.execute(q) as rows:
+                        for row in rows:
+                            if ip_matches(ip, _alert_ip(row.src_ip), _alert_ip(row.dst_ip)):
+                                matches.append(_alert_out(row))
+                                if len(matches) == limit:
+                                    break
+                    return matches
         with self.engine.connect() as c:
             return [_alert_out(r) for r in c.execute(q)]
 
