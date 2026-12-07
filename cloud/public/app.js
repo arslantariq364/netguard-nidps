@@ -4,7 +4,8 @@
 
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const num = (n) => Number(n || 0).toLocaleString("en-US");
+const NUM = new Intl.NumberFormat();
+const num = (n) => NUM.format(Number(n || 0));
 const cssCache = new Map();
 const css = (name) => {  // colour tokens for the canvas; read once, they never change
   if (!cssCache.has(name)) cssCache.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
@@ -12,6 +13,90 @@ const css = (name) => {  // colour tokens for the canvas; read once, they never 
 };
 const PROTO = { TCP: "--tcp", UDP: "--udp", ICMP: "--icmp", ARP: "--arp", OTHER: "--oth" };
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const topo = window.NetGuardTopology;
+const LAB_IPS = new Set(["198.51.100.50", "172.16.0.10", "172.16.0.20", "172.16.0.66", "172.16.0.67", "172.16.0.68"]);
+const SWEEP_TARGETS = ["172.16.0.66", "172.16.0.67", "172.16.0.68", "172.16.0.10", "172.16.0.20"];
+
+function mapCloudIpToNode(ip) {
+  if (!ip) return "ext-other";
+  if (ip === "198.51.100.1" || ip === "172.16.0.1" || ip === "172.16.0.65") return "router";
+  if (LAB_IPS.has(ip)) return ip;
+  if (ip.startsWith("172.16.0.")) {
+    const last = Number(ip.split(".")[3]);
+    if (last >= 64 && last <= 79) return "dmz-other";
+    if (last >= 0 && last <= 63) return "office-other";
+  }
+  return "ext-other";
+}
+
+function zoneOfNode(id) {
+  if (id === "198.51.100.50" || id === "ext-other") return "inet";
+  if (id === "172.16.0.10" || id === "172.16.0.20" || id === "office-other") return "office";
+  if (id === "172.16.0.66" || id === "172.16.0.67" || id === "172.16.0.68" || id === "dmz-other") return "dmz";
+  return "router";
+}
+
+function emitCloudTopologyFlows(r, bucketIdx, bucket, a) {
+  if (!topo) return;
+  const items = [];
+  const srcIp = r.src_ip || (r.type === "arp_spoof" ? "172.16.0.20" : r.type === "normal" ? "172.16.0.10" : "198.51.100.50");
+  const srcNode = mapCloudIpToNode(srcIp);
+  const srcZone = zoneOfNode(srcNode);
+  const lastStep = a.shown > 0 ? r.steps[a.shown - 1] : null;
+  const attackLabel = lastStep ? lastStep.attack : (r.type === "normal" ? null : attackName(r.type));
+
+  const targetFor = (proto) => {
+    if (r.type === "normal") return proto === "UDP" ? "172.16.0.68" : "172.16.0.66";
+    if (r.type === "ping_sweep") return SWEEP_TARGETS[bucketIdx % SWEEP_TARGETS.length];
+    if (r.type === "arp_spoof") return "172.16.0.10";
+    return r.dst_ip || "172.16.0.66";
+  };
+
+  const nodeCounts = {};
+  const bump = (id, k, n) => {
+    if (!nodeCounts[id]) nodeCounts[id] = { tx: 0, rx: 0, dropped: 0 };
+    nodeCounts[id][k] += n;
+  };
+
+  for (const [proto, count] of Object.entries(bucket.a || {})) {
+    if (!count) continue;
+    const dstIp = targetFor(proto);
+    const dstNode = mapCloudIpToNode(dstIp);
+    const dstZone = zoneOfNode(dstNode);
+    const verdict = a.shown > 0 && r.type !== "normal" ? "alert" : "normal";
+    const hop = (srcNode !== "router" && dstNode !== "router" && srcZone === dstZone) ? "intra"
+      : dstNode === "router" ? "to-router"
+      : srcNode === "router" ? "from-router"
+      : "routed";
+    items.push({
+      src: srcNode, dst: dstNode, src_ip: srcIp, dst_ip: dstIp,
+      proto, dport: r.dst_port || (proto === "UDP" ? 53 : proto === "TCP" ? 80 : null),
+      count, bytes: count * 64, verdict, hop, attack: verdict === "alert" ? attackLabel : null,
+    });
+    bump(srcNode, "tx", count);
+    bump(dstNode, "rx", count);
+    if (hop === "routed") { bump("router", "tx", count); bump("router", "rx", count); }
+  }
+
+  if (bucket.d > 0) {
+    const proto = a.protos[0] || "TCP";
+    const dstIp = targetFor(proto);
+    const dstNode = mapCloudIpToNode(dstIp);
+    const dstZone = zoneOfNode(dstNode);
+    const isIntraArp = r.type === "arp_spoof" && srcZone === dstZone;
+    const hop = isIntraArp ? "intra" : "to-router";
+    items.push({
+      src: srcNode, dst: dstNode, src_ip: srcIp, dst_ip: dstIp,
+      proto: isIntraArp ? "ARP" : proto, dport: r.dst_port || null,
+      count: bucket.d, bytes: bucket.d * 60, verdict: "blocked", hop, attack: attackLabel,
+    });
+    bump(srcNode, "tx", bucket.d);
+    bump(srcNode, "dropped", bucket.d);
+    if (!isIntraArp) bump("router", "dropped", bucket.d);
+  }
+
+  if (items.length) topo.onFlows({ items, nodes: nodeCounts });
+}
 
 let catalog = null;
 let current = null;      // selected attack spec
@@ -23,19 +108,59 @@ let lastRun = null;      // the launch in the replay panel
 let sending = false;     // a launch from this page is on its way; do not replay it twice
 
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? { cache: "no-store" } : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let res;
+  try {
+    res = await fetch(path, body === undefined ? { cache: "no-store" } : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error("Can't reach the server. Check your connection and try again.");
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `The server answered ${res.status}. Try again in a moment.`);
   return data;
 }
 
 const randomIp = () => `203.0.113.${2 + Math.floor(Math.random() * 253)}`;
-const ago = (ts) => {
-  const s = Math.max(0, Math.round(Date.now() / 1000 + clockSkew - ts));
-  return s < 5 ? "just now" : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
+const RTF = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const ago = (ts) => {  // minute steps on purpose: the text then only changes once a minute
+  const m = Math.floor(Math.max(0, Date.now() / 1000 + clockSkew - ts) / 60);
+  return m < 60 ? RTF.format(-m, "minute") : RTF.format(-Math.floor(m / 60), "hour");
 };
-const clock = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB");
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const clock = (ts) => TIME.format(new Date(ts * 1000));
+const now = () => Date.now() / 1000 + clockSkew;
+
+// Replace a panel only when its content changed. Re-rendering every 2 s would otherwise throw
+// away keyboard focus (e.g. on an Unblock button) and restart screen-reader reading.
+function setHTML(id, html) {
+  const el = $(id);
+  if (el._html === html) return;
+  el._html = html;
+  const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement : null;
+  const key = focused && (focused.dataset.run || focused.dataset.unblock);
+  el.innerHTML = html;
+  if (key) { const again = el.querySelector(`[data-run="${CSS.escape(key)}"],[data-unblock="${CSS.escape(key)}"]`); if (again) again.focus(); }
+}
+
+// view.panel = html  is  setHTML("panel", html)
+const view = new Proxy({}, { set(_, id, html) { setHTML(id, html); return true; } });
+
+// Block countdowns tick in place every second instead of re-rendering their panel.
+const countdown = (expires) => `<span class="cd" data-exp="${expires}"></span>`;
+function tickCountdowns() {
+  for (const el of document.querySelectorAll(".cd")) {
+    const s = Math.max(0, Math.round(Number(el.dataset.exp) - now()));
+    el.textContent = `${left(s)} left`;
+  }
+}
+
+let toastTimer = 0;
+function toast(message) {
+  const el = $("toast");
+  el.textContent = message; el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 5000);
+}
 const who = (key) => String(key || "").replace(/^(ip|mac):/, "");
 const left = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const attackName = (id) => (catalog.attacks.find((a) => a.id === id) || {}).name || id;
@@ -45,10 +170,16 @@ const attackName = (id) => (catalog.attacks.find((a) => a.id === id) || {}).name
 function show(name, push = true) {
   if (!$("tab-" + name)) name = "launch";
   tab = name;
-  for (const b of document.querySelectorAll("[role=tab]")) b.setAttribute("aria-selected", b.dataset.tab === name);
+  for (const b of document.querySelectorAll("[role=tab]")) {
+    b.setAttribute("aria-selected", b.dataset.tab === name);
+    b.tabIndex = b.dataset.tab === name ? 0 : -1;
+  }
   for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== "tab-" + name;
   if (push) history.replaceState(null, "", "#" + name);
-  if (name === "live") $("live-dot").hidden = true;
+  if (name === "live") {
+    $("live-dot").hidden = true;
+    if (topo) requestAnimationFrame(() => topo.refreshLayout());
+  }
   if (name === "analysis" || name === "blocked") refreshAnalysis();
   window.scrollTo({ top: 0 });
 }
@@ -57,6 +188,16 @@ document.addEventListener("click", (e) => {
   if (t) { e.preventDefault(); show(t.dataset.tab || t.dataset.goto); }
 });
 document.querySelector(".brand").addEventListener("click", (e) => { e.preventDefault(); show("launch"); });
+document.querySelector("[role=tablist]").addEventListener("keydown", (e) => {  // ARIA tabs pattern
+  const tabs = [...document.querySelectorAll("[role=tab]")];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  const t = tabs[(to + tabs.length) % tabs.length];
+  show(t.dataset.tab); t.focus();
+});
 
 // ------------------------------------------------------------ launch form
 
@@ -68,7 +209,7 @@ function selectAttack(id) {
   values[current.knob.name] = current.knob.value;
   if (current.options) values[current.options.name] = current.options.choices[0][0];
   if (current.text) values[current.text.name] = current.text.value;
-  for (const b of $("attacks").children) b.setAttribute("aria-checked", b.dataset.id === id);
+  for (const b of $("attacks").children) b.setAttribute("aria-pressed", b.dataset.id === id);
   $("what").textContent = current.what;
   $("rule").textContent = "Rule: " + current.rule;
   $("err").textContent = "";
@@ -78,29 +219,30 @@ function selectAttack(id) {
 function renderFields() {
   const a = current, k = a.knob, f = [];
   f.push(`<div class="field"><label for="f-src">Source address (the attacker)</label><div class="row">
-    <input id="f-src" type="text" data-name="src_ip" value="${esc(values.src_ip)}" spellcheck="false" inputmode="decimal">
-    <button type="button" class="ghost" id="f-rand">Random</button></div></div>`);
+    <input id="f-src" name="src_ip" type="text" data-name="src_ip" value="${esc(values.src_ip)}" spellcheck="false" inputmode="decimal"
+      autocomplete="off" translate="no" aria-describedby="f-src-err" placeholder="e.g. 203.0.113.9…">
+    <button type="button" class="ghost" id="f-rand">Random</button></div><span id="f-src-err" class="field-err" aria-live="polite"></span></div>`);
   if (a.fixed_target) {
     f.push(`<div class="field"><label>Target</label><input type="text" value="${esc(a.id === "ping_sweep" ? "172.16.0.0/24, one ping per host" : a.target + " (" + (catalog.hosts[a.target] || "host") + ")")}" disabled></div>`);
   } else {
     const opts = Object.entries(catalog.hosts).filter(([ip]) => ip !== "172.16.0.1")
       .map(([ip, name]) => `<option value="${ip}" ${ip === values.dst_ip ? "selected" : ""}>${ip} · ${esc(name)}</option>`).join("");
     f.push(`<div class="field"><label for="f-dst">Target${a.port ? " and port" : ""}</label><div class="row">
-      <select id="f-dst" data-name="dst_ip">${opts}</select>
-      ${a.port ? `<input class="num" type="number" min="1" max="65535" data-name="dst_port" value="${values.dst_port}" aria-label="Target port">` : ""}</div></div>`);
+      <select id="f-dst" name="dst_ip" data-name="dst_ip">${opts}</select>
+      ${a.port ? `<input class="num" name="dst_port" type="number" min="1" max="65535" data-name="dst_port" value="${values.dst_port}" aria-label="Target port">` : ""}</div></div>`);
   }
   f.push(`<div class="field${a.options ? "" : " full"}"><label for="f-knob">${esc(k.label)}</label><div class="row">
-    <input id="f-knob" type="range" min="${k.min}" max="${k.max}" value="${values[k.name]}" data-name="${k.name}">
+    <input id="f-knob" name="${k.name}" type="range" min="${k.min}" max="${k.max}" value="${values[k.name]}" data-name="${k.name}">
     <input class="num" type="number" min="${k.min}" max="${k.max}" value="${values[k.name]}" data-name="${k.name}" aria-label="${esc(k.label)}"></div>
     <span id="f-hint" class="hint"></span></div>`);
   if (a.options) {
-    f.push(`<div class="field"><label for="f-opt">${esc(a.options.label)}</label><select id="f-opt" data-name="${a.options.name}">
+    f.push(`<div class="field"><label for="f-opt">${esc(a.options.label)}</label><select id="f-opt" name="${a.options.name}" data-name="${a.options.name}">
       ${a.options.choices.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>`);
   }
   if (a.text) {
     f.push(`<div class="field full"><label for="f-text">${esc(a.text.label)}</label>
-      <input id="f-text" type="text" data-name="${a.text.name}" value="${esc(values[a.text.name])}" spellcheck="false"
-        placeholder="${a.id === "dns_tunnel" ? "leave empty for a random tunnelled name" : ""}">
+      <input id="f-text" name="${a.text.name}" type="text" translate="no" data-name="${a.text.name}" value="${esc(values[a.text.name])}" spellcheck="false"
+        placeholder="${a.id === "dns_tunnel" ? "Leave empty for a random tunnelled name…" : "/path?query=…"}">
       <div class="presets">${a.text.presets.map(([l, v]) => `<button type="button" data-preset="${esc(v)}">${esc(l)}</button>`).join("")}</div></div>`);
   }
   $("fields").innerHTML = f.join("");
@@ -149,17 +291,28 @@ $("copy").addEventListener("click", async () => {
   setTimeout(() => ($("copy").textContent = "Copy command"), 1800);
 });
 
+const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+function checkSource() {  // inline error next to the field; returns true when the address is usable
+  const el = $("f-src"), v = el.value.trim(), ok = v === "" || IPV4.test(v);
+  el.setAttribute("aria-invalid", String(!ok));
+  $("f-src-err").textContent = ok ? "" : `"${v}" is not an IPv4 address. Use four numbers from 0 to 255, e.g. 203.0.113.9.`;
+  return ok;
+}
+$("fields").addEventListener("focusout", (e) => { if (e.target.id === "f-src") checkSource(); });
+
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("err").textContent = "";
+  if (!checkSource()) { $("f-src").focus(); return; }
   $("go").disabled = true;
-  $("go").textContent = "Sending";
+  $("go").textContent = "Sending…";
   sending = true;
   try {
     const r = await api("/api/attack", payload());
     knownRun = r.run_id;
     show("live");
     play(r);
+    $("rp-title").focus({ preventScroll: true });
     refresh();
   } catch (err) {
     $("err").textContent = err.message;
@@ -189,6 +342,8 @@ function play(r) {
            blockedAt: r.already_blocked ? 0 : null, flash: 0, perParticle, raf: 0, bars: [] };
   $("rp-empty").hidden = true;
   $("rp-again").hidden = true;
+  $("rp-skip").hidden = REDUCED;
+  $("rp-live").textContent = `Playing ${attackName(r.type)} from ${r.src_ip}.`;
   $("result").hidden = true;
   $("rp-title").textContent = attackName(r.type);
   $("rp-sub").textContent = `${r.src_ip} → ${r.dst_ip}${r.dst_port ? ":" + r.dst_port : ""}`;
@@ -218,11 +373,10 @@ function frame(now) {
     let ana = 0;
     for (const [proto, n] of Object.entries(b.a || {})) {
       ana += n; a.byProto[proto] = (a.byProto[proto] || 0) + n;
-      spawn(a, proto, n, false);
     }
-    if (b.d) spawn(a, a.protos[0], b.d, true);
     a.analysed += ana; a.dropped += b.d || 0; a.seen += ana + (b.d || 0);
     a.bars.push([ana, b.d || 0]);
+    emitCloudTopologyFlows(r, i, b, a);
     a.done = i;
   }
   // alerts whose moment has come
@@ -234,6 +388,8 @@ function frame(now) {
     if (chip) chip.className = "fired";
     if (s.rule_text) { a.blockedAt = s.t; setState("blocked", "blocked"); }
     else if (a.blockedAt === null) setState("alert raised", "alert");
+    if (topo) topo.onAlert({ src_ip: r.src_ip, dst_ip: r.dst_ip, attack: s.attack });
+    $("rp-live").textContent = `${s.attack} alert at ${s.t.toFixed(2)} seconds, risk ${s.risk}${s.rule_text ? ", attacker blocked" : ""}.`;
   }
   // stage strip and counters
   const st = $("stages").children;
@@ -244,63 +400,9 @@ function frame(now) {
   st[4].className = a.blockedAt !== null ? "stop" : ""; $("st-respond").textContent = a.blockedAt !== null ? `blocked, ${num(a.dropped)} dropped` : "no action";
   paintProtos(a);
   paintTimeline(a, t);
-  draw(a, now);
-  if (p < 1 || a.parts.length) { a.raf = requestAnimationFrame(frame); return; }
+  if (p < 1) { a.raf = requestAnimationFrame(frame); return; }
+  if (topo) topo.onNodeStats({});
   finish(r);
-}
-
-function spawn(a, proto, n, dropped) {
-  const key = proto + (dropped ? "!" : "");
-  a.carry[key] = (a.carry[key] || 0) + n / a.perParticle;
-  let k = Math.floor(a.carry[key]);
-  a.carry[key] -= k;
-  if (n && !k && a.parts.length < 4) k = 1;  // a 4-packet web attack still shows its packets
-  for (; k > 0 && a.parts.length < 420; k--) {
-    a.parts.push({ x: -Math.random() * 60, lane: Math.max(0, a.protos.indexOf(proto)), proto, dropped,
-                   v: 5.2 + Math.random() * 2.6, j: (Math.random() - 0.5) * 18, life: 1 });
-  }
-}
-
-function draw(a, now) {
-  const cv = $("stream"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
-  const lanes = a.protos.length, top = 44, laneH = (H - top - 18) / lanes, mid = top + (H - top - 18) / 2;
-  const xFan0 = W * 0.16, xFan1 = W * 0.36, xGate = W * 0.66, xWall = W * 0.10;
-  g.clearRect(0, 0, W, H);
-  g.font = "500 13px Geist, system-ui, sans-serif"; g.textBaseline = "middle";
-  // zone labels
-  g.fillStyle = css("--subtle");
-  g.textAlign = "left"; g.fillText("Capture", 14, 20);
-  g.fillText("Separate by protocol", xFan0 + 6, 20);
-  g.textAlign = "center"; g.fillText("Rules", xGate, 20);
-  g.textAlign = "right"; g.fillText(a.blockedAt !== null ? "Blocked at the firewall" : "Delivered", W - 14, 20);
-  // lanes
-  a.protos.forEach((proto, i) => {
-    const y = top + laneH * (i + 0.5);
-    g.strokeStyle = css("--line"); g.lineWidth = 1; g.setLineDash([4, 6]);
-    g.beginPath(); g.moveTo(xFan1, y); g.lineTo(W - 14, y); g.stroke(); g.setLineDash([]);
-    g.fillStyle = css(PROTO[proto] || "--oth"); g.textAlign = "left";
-    g.fillText(proto, xFan1 + 4, y - laneH * 0.32);
-  });
-  // rules gate: flashes when an alert fires
-  const hot = now - a.flash < 500;
-  g.fillStyle = hot ? css("--high") : css("--line-strong");
-  g.fillRect(xGate - (hot ? 3 : 1.5), top - 6, hot ? 6 : 3, H - top - 6);
-  // firewall wall, once the attacker is blocked
-  if (a.blockedAt !== null) { g.fillStyle = css("--crit"); g.fillRect(xWall - 2.5, top - 6, 5, H - top - 6); }
-  // particles
-  for (const q of a.parts) {
-    const stopAt = q.dropped ? xWall - 8 : Infinity;
-    if (q.x < stopAt) q.x += q.v; else q.life -= 0.045;
-    if (!q.dropped && q.x > W - 20) q.life -= 0.12;
-    const laneY = top + laneH * (q.lane + 0.5) + q.j * Math.min(1, laneH / 60);
-    const f = q.x <= xFan0 ? 0 : q.x >= xFan1 ? 1 : (q.x - xFan0) / (xFan1 - xFan0);
-    const y = mid + q.j + (laneY - mid - q.j) * (f * f * (3 - 2 * f));
-    g.globalAlpha = Math.max(0, q.life);
-    g.fillStyle = q.dropped ? css("--crit") : q.x > xGate ? css("--brand") : css(PROTO[q.proto] || "--oth");
-    g.beginPath(); g.arc(q.x, y, q.dropped ? 3.2 : 2.8, 0, 6.3); g.fill();
-  }
-  g.globalAlpha = 1;
-  a.parts = a.parts.filter((q) => q.life > 0);
 }
 
 function paintProtos(a) {
@@ -335,6 +437,7 @@ function paintTimeline(a, t) {
 function finish(r) {
   setState(r.outcome === "clean" ? "no alert" : r.outcome, r.outcome);
   $("rp-again").hidden = false;
+  $("rp-skip").hidden = true;
   const steps = r.steps.map((s) => `<li><span class="t">+${s.t.toFixed(2)} s</span><span class="sev ${s.severity}">${s.severity}</span>
     <span class="ev"><b>${esc(s.attack)}</b> · ${esc(s.evidence)}${s.rule_text ? `<code>${esc(s.rule_text)}</code>` : ""}${s.cisco_acl ? `<code>${esc(s.cisco_acl)}</code>` : ""}</span>
     <span class="act">risk ${s.risk} · ${esc(s.action.split(" (")[0])}</span></li>`).join("");
@@ -352,10 +455,15 @@ function finish(r) {
 }
 
 $("rp-again").addEventListener("click", () => lastRun && play(lastRun));
+$("rp-skip").addEventListener("click", () => {  // autoplaying motion must be stoppable
+  if (!anim) return;
+  anim.start = performance.now() - anim.dur; anim.parts = [];
+  $("rp-again").focus({ preventScroll: true });
+});
 $("runs").addEventListener("click", async (e) => {
   const row = e.target.closest("[data-run]");
   if (!row) return;
-  try { const r = await api("/api/run/" + row.dataset.run); show("live"); play(r); } catch (err) { alert(err.message); }
+  try { const r = await api("/api/run/" + row.dataset.run); show("live"); play(r); $("rp-title").focus({ preventScroll: true }); } catch (err) { toast(err.message); }
 });
 
 // ------------------------------------------------------------ live state (every 2 s)
@@ -395,7 +503,7 @@ function trafficChart(rows, now) {
 
 function blockCard(b) {
   return `<div class="blk${b.active ? "" : " gone"}"><div class="head"><b class="mono">${esc(who(b.block_key))}</b>
-    ${b.active ? `<span><span class="tag blocked">${left(b.remaining_s)} left</span><button class="ghost" data-unblock="${esc(b.block_key)}">Unblock</button></span>`
+    ${b.active ? `<span><span class="tag blocked">${countdown(b.expires_at)}</span><button class="ghost" data-unblock="${esc(b.block_key)}">Unblock</button></span>`
                : `<span class="tag">ended by ${esc(b.unblocked_by || "timer")}</span>`}</div>
     <div class="why">${esc(b.reason)}</div>${b.active ? `<code>${esc(b.rule_text)}</code>${b.cisco_acl ? `<code>${esc(b.cisco_acl)}</code>` : ""}` : ""}</div>`;
 }
@@ -403,12 +511,12 @@ function blockCard(b) {
 function render(s) {
   clockSkew = s.server_time - Date.now() / 1000;
   const t = s.totals, active = s.blocks.filter((b) => b.active);
-  $("tiles").innerHTML = [["Launches", t.runs], ["Packets seen", t.packets], ["Alerts raised", t.alerts], ["Blocked now", t.active_blocks]]
+  view.tiles = [["Launches", t.runs], ["Packets seen", t.packets], ["Alerts raised", t.alerts], ["Blocked now", t.active_blocks]]
     .map(([l, v]) => `<div class="tile"><b>${num(v)}</b><span>${l}</span></div>`).join("");
   $("blocked-count").hidden = !active.length; $("blocked-count").textContent = active.length;
   $("traffic").innerHTML = trafficChart(s.traffic, s.server_time);
 
-  $("scores").innerHTML = s.scores.length ? s.scores.map((r) => `<div class="bar">
+  view.scores = s.scores.length ? s.scores.map((r) => `<div class="bar">
       <span class="who mono" title="${esc(who(r.key))}">${esc(who(r.key))}<small>${esc(r.last_attack)}</small></span>
       <span class="t"><span class="f ${r.blocked || r.score >= 70 ? "b" : r.score >= 35 ? "s" : ""}" style="width:${r.score}%"></span>
         <span class="m" style="left:35%"></span><span class="m" style="left:70%"></span></span>
@@ -416,21 +524,30 @@ function render(s) {
     : `<div class="empty">No attacker has a score. Scores fall by 5 points a minute.</div>`;
 
   const cards = active.map(blockCard).join("");
-  $("blocks-mini").innerHTML = cards || `<div class="empty">Nothing is blocked.</div>`;
-  $("blocks").innerHTML = cards || `<div class="empty">Nothing is blocked right now.</div>`;
+  view["blocks-mini"] = cards || `<div class="empty">Nothing is blocked.</div>`;
+  view.blocks = cards || `<div class="empty">Nothing is blocked right now.</div>`;
 
-  $("alerts").innerHTML = s.alerts.length ? `<div class="scroll"><table><thead><tr><th>Time</th><th>Attack</th><th>Severity</th>
+  view.alerts = s.alerts.length ? `<div class="scroll"><table><thead><tr><th>Time</th><th>Attack</th><th>Severity</th>
       <th>Attacker</th><th>Target</th><th>Evidence</th><th>Risk</th><th>Action</th></tr></thead><tbody>${s.alerts.slice(0, 25).map((a) => `<tr>
       <td class="nw mono">${clock(a.ts)}</td><td class="nw">${esc(a.attack)}</td><td><span class="sev ${a.severity}">${a.severity}</span></td>
       <td class="mono">${esc(a.src_ip || a.src_mac || "many")}</td><td class="mono">${esc(a.dst_ip || "")}${a.dst_port ? ":" + a.dst_port : ""}</td>
       <td class="ev">${esc(a.evidence)}</td><td>${a.risk_score}</td><td class="nw">${esc(a.action.split(" (")[0])}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="empty">No alerts yet.</div>`;
 
-  $("runs").innerHTML = s.runs.length ? s.runs.map((r) => `<div class="run" data-run="${esc(r.id)}" role="button" tabindex="0">
+  view.runs = s.runs.length ? s.runs.map((r) => `<button type="button" class="run" data-run="${esc(r.id)}">
       <span>${esc(attackName(r.kind))}<small class="mono">${esc(r.src_ip)} → ${esc(r.dst_ip)}${r.dst_port ? ":" + r.dst_port : ""} · ${num(r.packets)} packets · ${ago(r.ts)}</small></span>
-      <span><span class="tag ${r.outcome}">${r.outcome === "clean" ? "no alert" : r.outcome}</span></span></div>`).join("")
+      <span><span class="tag ${r.outcome}">${r.outcome === "clean" ? "no alert" : r.outcome}</span></span></button>`).join("")
     : `<div class="empty">No launches yet.</div>`;
   $("acl").textContent = s.acl;
+  tickCountdowns();
+  if (topo) {
+    const bmap = new Map(active.map((b) => {
+      const [kind, ...rest] = String(b.block_key || "").split(":");
+      return [b.block_key, { key: b.block_key, kind, value: rest.join(":"), reason: b.reason, expires_at: b.expires_at }];
+    }));
+    topo.onBlocks(bmap);
+    topo.onScores(s.scores || []);
+  }
 
   // a launch made somewhere else (curl, another browser): play it
   const newest = s.runs[0] && s.runs[0].id;
@@ -445,13 +562,14 @@ document.addEventListener("click", async (e) => {
   const key = e.target.dataset && e.target.dataset.unblock;
   if (!key) return;
   e.target.disabled = true;
-  try { await api("/api/unblock", { key }); } catch (err) { alert(err.message); }
+  try { await api("/api/unblock", { key }); toast(`${who(key)} unblocked.`); } catch (err) { toast(err.message); }
   refresh(); refreshAnalysis();
 });
 $("reset").addEventListener("click", async () => {
   if (!confirm("Empty the lab? This deletes every alert, block, score and launch.")) return;
-  try { await api("/api/reset", {}); } catch (err) { alert(err.message); }
+  try { await api("/api/reset", {}); toast("Lab emptied."); } catch (err) { toast(err.message); }
   knownRun = ""; $("result").hidden = true; $("rp-empty").hidden = false;
+  if (topo) topo.onReset();
   refresh(); refreshAnalysis();
 });
 
@@ -460,7 +578,7 @@ async function refresh() {
     render(await api("/api/state"));
     $("status").className = "status ok"; $("status").textContent = "Database connected";
   } catch (err) {
-    $("status").className = "status bad"; $("status").textContent = "Database unreachable";
+    $("status").className = "status bad"; $("status").textContent = "Database unreachable, retrying…";
   }
 }
 
@@ -475,7 +593,7 @@ const secs = (v) => v == null ? "–" : Number(v).toFixed(2) + " s";
 
 function renderAnalysis(d) {
   const s = d.summary;
-  $("an-tiles").innerHTML = [
+  view["an-tiles"] = [
     [s.detection_rate == null ? "–" : s.detection_rate + "%", `Detection rate (${s.caught} of ${s.over_limit} attacks over the limit)`],
     [secs(s.avg_detect_s), "Average time to first alert"],
     [secs(s.avg_block_s), "Average time to block"],
@@ -484,13 +602,13 @@ function renderAnalysis(d) {
     [`${s.blocked_now} / ${s.attackers}`, "Attackers blocked now / seen"],
   ].map(([v, l]) => `<div class="tile"><b>${v}</b><span>${esc(l)}</span></div>`).join("");
 
-  $("an-advice").innerHTML = d.advice.length ? d.advice.map((a) => `<div class="advice"><span class="lv ${a.level}">${
+  view["an-advice"] = d.advice.length ? d.advice.map((a) => `<div class="advice"><span class="lv ${a.level}">${
     { gap: "Gap", watch: "Improve", todo: "To do", info: "Note", good: "Good" }[a.level]}</span><b>${esc(a.title)}</b><p>${esc(a.detail)}</p></div>`).join("")
     : none("Launch a few attacks first.");
 
   const attacks = d.by_attack.filter((k) => k.kind !== "normal");
   const maxL = Math.max(1, ...attacks.map((k) => k.launches));
-  $("an-attacks").innerHTML = attacks.length ? attacks.map((k) => {
+  view["an-attacks"] = attacks.length ? attacks.map((k) => {
     const alertOnly = k.detected - k.blocked;
     return hb(k.name, `${k.launches} launch${k.launches > 1 ? "es" : ""} · ${num(k.packets)} packets`,
       [[k.blocked, "c-blocked", `${k.blocked} detected and blocked`], [alertOnly, "c-alert", `${alertOnly} detected, not blocked`],
@@ -503,7 +621,7 @@ function renderAnalysis(d) {
 
   const timed = attacks.filter((k) => k.avg_detect_s != null);
   const maxT = Math.max(2.5, ...timed.map((k) => k.avg_block_s || k.avg_detect_s));
-  $("an-times").innerHTML = timed.length ? timed.map((k) => hb(k.name, "",
+  view["an-times"] = timed.length ? timed.map((k) => hb(k.name, "",
       [[k.avg_detect_s, "c-detect", `first alert after ${secs(k.avg_detect_s)}`],
        [k.avg_block_s != null ? k.avg_block_s - k.avg_detect_s : 0, "c-block", `blocked after ${secs(k.avg_block_s)}`]],
       `<b>${secs(k.avg_detect_s)}</b>${k.avg_block_s != null ? " / " + secs(k.avg_block_s) : ""}`, maxT, 2)).join("")
@@ -511,11 +629,11 @@ function renderAnalysis(d) {
     : none("No timed detections yet. Launch an attack to measure one.");
 
   const maxA = Math.max(1, ...d.alert_types.map((a) => a.alerts));
-  $("an-types").innerHTML = d.alert_types.length ? d.alert_types.map((a) => hb(a.attack, a.layer, [[a.alerts, "c-plain", ""]],
+  view["an-types"] = d.alert_types.length ? d.alert_types.map((a) => hb(a.attack, a.layer, [[a.alerts, "c-plain", ""]],
       `<b>${a.alerts}</b> · peak risk ${a.peak_risk}`, maxA)).join("") : none("No alerts yet.");
 
   const maxP = Math.max(1, ...d.ports.map((p) => Number(p.packets)));
-  $("an-ports").innerHTML = d.ports.length ? `<div class="scroll"><table><thead><tr><th>Port</th><th>Service</th><th>Target</th><th style="width:34%">Packets</th>
+  view["an-ports"] = d.ports.length ? `<div class="scroll"><table><thead><tr><th>Port</th><th>Service</th><th>Target</th><th style="width:34%">Packets</th>
       <th>Dropped</th><th>Alerts</th><th>Attacks seen</th></tr></thead><tbody>${d.ports.map((p) => `<tr>
       <td class="mono nw">${p.port}/${esc(p.proto.toLowerCase())}</td><td>${esc(p.service || "–")}</td><td class="mono nw">${esc(p.dst_ip)}</td>
       <td><div class="hb" style="grid-template-columns:1fr auto;padding:0"><span class="track"><i class="c-blocked" style="width:${100 * (p.packets - p.dropped) / maxP}%"></i><i class="c-missed" style="width:${100 * p.dropped / maxP}%"></i></span><span class="val"><b>${num(p.packets)}</b></span></div></td>
@@ -524,26 +642,26 @@ function renderAnalysis(d) {
     : none("No port traffic stored yet.");
 
   const maxTg = Math.max(1, ...d.targets.map((t) => Number(t.packets)));
-  $("an-targets").innerHTML = d.targets.length ? d.targets.map((t) => hb(t.dst_ip, `${t.name || "host"} · ${t.ports} port${t.ports > 1 ? "s" : ""} touched`,
+  view["an-targets"] = d.targets.length ? d.targets.map((t) => hb(t.dst_ip, `${t.name || "host"} · ${t.ports} port${t.ports > 1 ? "s" : ""} touched`,
       [[t.packets - t.dropped, "c-blocked", "reached the rules"], [t.dropped, "c-missed", "dropped"]], `<b>${t.alerts}</b> alerts`, maxTg)).join("")
     : none("No targets yet.");
 
   const order = ["CRITICAL", "HIGH", "MEDIUM", "LOW"], sevC = { CRITICAL: "c-missed", HIGH: "c-alert", MEDIUM: "c-detect", LOW: "c-under" };
   const sev = Object.fromEntries(d.severity.map((x) => [x.severity, x.alerts])), maxS = Math.max(1, ...Object.values(sev));
-  $("an-sev").innerHTML = d.severity.length ? order.map((k) => hb(k, { CRITICAL: "+70 points", HIGH: "+40 points", MEDIUM: "+25 points", LOW: "+10 points" }[k],
+  view["an-sev"] = d.severity.length ? order.map((k) => hb(k, { CRITICAL: "+70 points", HIGH: "+40 points", MEDIUM: "+25 points", LOW: "+10 points" }[k],
       [[sev[k] || 0, sevC[k], ""]], `<b>${sev[k] || 0}</b>`, maxS)).join("") : none("No alerts yet.");
 
-  $("an-minutes").innerHTML = minuteChart(d.minutes, d.server_time);
+  view["an-minutes"] = minuteChart(d.minutes, d.server_time);
 
   // blocked tab
-  $("attackers").innerHTML = d.attackers.length ? `<div class="scroll"><table><thead><tr><th>Address</th><th>Status</th><th>Attacks used</th><th>Alerts</th>
+  view.attackers = d.attackers.length ? `<div class="scroll"><table><thead><tr><th>Address</th><th>Status</th><th>Attacks used</th><th>Alerts</th>
       <th>Peak risk</th><th>Times blocked</th><th>Time blocked</th><th>Packets sent</th><th>Dropped</th><th>Last seen</th></tr></thead><tbody>${d.attackers.map((a) => `<tr>
       <td class="mono nw">${esc(a.address)}<small style="display:block;margin:0">${a.kind === "mac" ? "MAC" + (a.ip ? " of " + esc(a.ip) : "") : a.internal ? "internal" : "external"}</small></td>
-      <td class="nw">${a.active ? `<span class="tag blocked">blocked · ${left(a.remaining_s)}</span>` : a.times_blocked ? `<span class="tag">unblocked</span>` : `<span class="tag alert">watched</span>`}</td>
+      <td class="nw">${a.active ? `<span class="tag blocked">blocked · ${countdown(Math.round(d.server_time + a.remaining_s))}</span>` : a.times_blocked ? `<span class="tag">unblocked</span>` : `<span class="tag alert">watched</span>`}</td>
       <td class="ev">${esc(a.attacks)}</td><td>${a.alerts}</td><td>${a.peak_risk}</td><td>${a.times_blocked}</td>
       <td class="nw">${a.blocked_seconds ? left(a.blocked_seconds) + " min" : "–"}</td><td>${num(a.packets)}</td><td>${num(a.dropped)}</td><td class="nw">${ago(a.last_seen)}</td></tr>`).join("")}</tbody></table></div>`
     : none("No attacker has raised an alert yet.");
-  $("history").innerHTML = d.block_history.length ? d.block_history.map((b) => `<div class="run" style="cursor:default"><span class="mono">${esc(who(b.block_key))}
+  view.history = d.block_history.length ? d.block_history.map((b) => `<div class="hist"><span class="mono">${esc(who(b.block_key))}
       <small style="font-family:var(--sans)">${esc(b.reason)} · ${clock(b.blocked_at)}</small></span>
       <span>${b.unblocked_at == null ? `<span class="tag blocked">active</span>` : `<span class="tag">ended by ${esc(b.unblocked_by)}</span>`}</span></div>`).join("")
     : none("No blocks yet.");
@@ -572,7 +690,7 @@ function minuteChart(rows, now) {
 }
 
 async function refreshAnalysis() {
-  try { renderAnalysis(await api("/api/analysis")); } catch (err) { /* the status pill already reports database trouble */ }
+  try { renderAnalysis(await api("/api/analysis")); tickCountdowns(); } catch (err) { /* the status pill already reports database trouble */ }
 }
 
 // ------------------------------------------------------------ terminal commands
@@ -620,16 +738,36 @@ document.addEventListener("click", async (e) => {
     return;
   }
   $("attacks").innerHTML = catalog.attacks.map((a) =>
-    `<button type="button" role="radio" data-id="${a.id}" aria-checked="false">${esc(a.name)}<span class="layer">${a.layer}</span></button>`).join("");
+    `<button type="button" data-id="${a.id}" aria-pressed="false">${esc(a.name)}<span class="layer">${a.layer}</span></button>`).join("");
   $("attacks").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) selectAttack(b.dataset.id); });
   $("rules").innerHTML = `<div class="scroll"><table><thead><tr><th>Attack</th><th>Layer</th><th>Lab tool</th><th>Rule</th></tr></thead><tbody>${
     catalog.attacks.filter((a) => a.id !== "normal").map((a) => `<tr><td class="nw">${esc(a.name)}</td><td>${a.layer}</td>
       <td class="mono nw">${esc(a.tool)}</td><td class="ev">${esc(a.rule)}</td></tr>`).join("")}</tbody></table></div>`;
   renderCommands();
+  if (topo) {
+    topo.mount({
+      onUnblock: async (key) => {
+        try { await api("/api/unblock", { key }); toast(`${who(key)} unblocked.`); } catch (err) { toast(err.message); }
+        refresh(); refreshAnalysis();
+      },
+    });
+    topo.init({
+      mode: "cloud",
+      lab_mode: true,
+      firewall: "dry-run",
+      router: { id: "router", label: "Host Router + NetGuard", gateways: ["198.51.100.1", "172.16.0.1", "172.16.0.65"], interfaces: ["ng-inet", "ng-office", "ng-dmz"] },
+      zones: {
+        inet: { subnet: "198.51.100.0/24" },
+        office: { subnet: "172.16.0.0/26" },
+        dmz: { subnet: "172.16.0.64/28" },
+      },
+    });
+  }
   selectAttack("portscan");
   show((location.hash || "#launch").slice(1), false);
   await refresh();
   setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+  setInterval(tickCountdowns, 1000);
   setInterval(() => { if (!document.hidden && (tab === "analysis" || tab === "blocked")) refreshAnalysis(); }, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   window.addEventListener("hashchange", () => show(location.hash.slice(1), false));
