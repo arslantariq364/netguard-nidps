@@ -19,10 +19,11 @@ from .capture.decoder import decode
 from .config import Config
 from .db.repo import Database, DbWriter
 from .detect.engine import DetectionEngine
-from .models import Alert, PacketSummary, event
+from .models import Alert, PacketSummary, event, ip_key, mac_key
 from .respond.firewall import Firewall
 from .respond.responder import Responder
 from .respond.risk import RiskTracker
+from .topology import FlowTracker, build_topology
 from .traffic import TrafficStats
 
 log = logging.getLogger("netguard")
@@ -33,9 +34,13 @@ SEVERITY_COLOUR = {"LOW": "\033[36m", "MEDIUM": "\033[33m", "HIGH": "\033[31m", 
 class NetGuard:
     def __init__(self, cfg: Config, firewall: Firewall, db: Database | None = None,
                  arp_static: dict[str, str] | None = None, mode: str = "live",
-                 print_alerts: bool = True, show_packets: bool = False) -> None:
+                 print_alerts: bool = True, show_packets: bool = False,
+                 lab_mode: bool = True, router_ips: set[str] | None = None,
+                 local_subnets: list[str] | None = None) -> None:
         self.cfg = cfg
         self.mode = mode
+        self.lab_mode = lab_mode
+        self._router_ips = set(router_ips) if router_ips is not None else None
         self.firewall = firewall
         self.db = db
         self.writer = DbWriter(db) if db else None
@@ -44,6 +49,13 @@ class NetGuard:
         self.risk = RiskTracker(cfg.decay_per_minute)
         self.responder = Responder(cfg, firewall, self.risk)
         self.traffic = TrafficStats()
+        router_macs = {
+            mac.lower()
+            for ip, mac in self.arp_static.items()
+            if (self._router_ips is not None and ip in self._router_ips) or (lab_mode and self._router_ips is None)
+        }
+        self.flows = FlowTracker(cfg, lab_mode=lab_mode, router_ips=self._router_ips,
+                                 router_macs=router_macs, local_subnets=local_subnets)
         self.hub = Hub()
         self.recent_alerts: deque[dict[str, Any]] = deque(maxlen=500)
         self.ifaces = {i.name: i for i in cfg.interfaces}
@@ -123,6 +135,18 @@ class NetGuard:
                         self.writer.put_block(rec.key, rec.reason, rec.alert_id, rec.blocked_at, rec.expires_at)
                     self.hub.publish(event("block", rec.to_dict()))
                 out.append(decision.alert)
+            src_blocked = bool(
+                (s.src_ip and self.firewall.is_blocked(ip_key(s.src_ip)))
+                or (s.src_mac and self.firewall.is_blocked(mac_key(s.src_mac)))
+            )
+            dst_blocked = bool(
+                self.firewall.mode == "dry-run"
+                and s.proto != "ARP"
+                and not out
+                and s.dst_ip
+                and self.firewall.is_blocked(ip_key(s.dst_ip))
+            )
+            self.flows.record(s, out, is_blocked=src_blocked, dst_blocked=dst_blocked)
         return out
 
     def _emit_alert(self, a: Alert) -> None:
@@ -158,12 +182,35 @@ class NetGuard:
         with self._lock:
             self.risk.reset()
             self.engine = DetectionEngine(self.cfg, self.arp_static)
+        self.flows.reset()
         self.hub.publish(event("reset", {"at": time.time()}))
 
     def acl_text(self) -> str:
         return self.responder.acl_text(time.time())
 
-    # ---- 1-second ticker ------------------------------------------------------------------
+    def topology(self) -> dict[str, Any]:
+        ifaces = self.sniffer.ifaces if self.sniffer is not None else [i.name for i in self.cfg.interfaces]
+        topo = build_topology(
+            self.cfg,
+            mode=self.mode,
+            ifaces=ifaces or None,
+            lab_mode=self.lab_mode,
+            router_ips=self._router_ips,
+        )
+        topo["firewall"] = self.firewall.mode
+        topo["node_stats"] = self.flows.node_snapshot()
+        return topo
+
+    def flush_flows(self, now: float | None = None) -> list[dict[str, Any]]:
+        ts = now if now is not None else time.time()
+        items = self.flows.flush(ts)
+        if items:
+            self.hub.publish(event("flows", {"ts": ts, "items": items, "nodes": self.flows.node_snapshot(ts)}))
+        return items
+
+    # ---- 1-second ticker (+ 250 ms flow flush) --------------------------------------------
+    FLOW_FLUSH_INTERVAL = 0.25
+
     def tick(self, now: float | None = None) -> dict[str, Any]:
         now = now or time.time()
         row = self.traffic.roll(int(now) - 1)
@@ -174,7 +221,12 @@ class NetGuard:
         if self.sniffer is not None and not self.sniffer.alive and not self._capture_lost_logged:
             self._capture_lost_logged = True
             log.error("packet capture stopped: %s", self.sniffer.error or "capture thread ended")
-        data = {"traffic": row, "scores": self.risk.top(now), "stats": self.stats(now)}
+        data = {
+            "traffic": row,
+            "scores": self.risk.top(now),
+            "stats": self.stats(now),
+            "nodes": self.flows.node_snapshot(now),
+        }
         self.hub.publish(event("tick", data))
         return data
 
@@ -182,15 +234,24 @@ class NetGuard:
         # Sleep on the monotonic clock: if the wall clock steps back (NTP, resume from suspend)
         # the ticker would otherwise stall, and auto-unblock with it; a step forward would cause
         # a burst of catch-up ticks. The wall clock is only used for the time handed to tick().
-        next_m = time.monotonic() + 1
+        step = self.FLOW_FLUSH_INTERVAL
+        next_m = time.monotonic() + step
+        sub = 0
         while not self._stop.wait(max(0.0, next_m - time.monotonic())):
+            sub += 1
             try:
-                self.tick(float(int(time.time())))
+                self.flush_flows()
             except Exception:
-                log.exception("tick failed")
-            next_m += 1
+                log.exception("flow flush failed")
+            if sub >= 4:
+                sub = 0
+                try:
+                    self.tick(float(int(time.time())))
+                except Exception:
+                    log.exception("tick failed")
+            next_m += step
             if next_m < time.monotonic():  # fell far behind (debugger, suspend): don't burst
-                next_m = time.monotonic() + 1
+                next_m = time.monotonic() + step
 
     def start(self) -> None:
         if self.writer:

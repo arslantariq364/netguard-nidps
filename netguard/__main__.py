@@ -125,6 +125,7 @@ def cmd_run(args) -> int:
         return 2
 
     arp_static = gateway_bindings(ifaces)  # this computer's own IP/MAC on each interface
+    router_ips: set[str] | None = None
     if lab:
         fw_mode = "dry-run" if args.dry_run else cfg.firewall_mode
     else:
@@ -132,7 +133,9 @@ def cmd_run(args) -> int:
         fw_mode = "iptables" if args.block else "dry-run"
         cfg.firewall_parent_chains = ["INPUT"]
         # Never block yourself or your router (that would cut your own internet).
-        own_and_router = {**arp_static, **router_binding()}
+        gw_bind = router_binding()
+        router_ips = set(gw_bind)
+        own_and_router = {**arp_static, **gw_bind}
         arp_static.update(own_and_router)
         cfg.whitelist += list(own_and_router)
         if not os.environ.get("NETGUARD_DB_URL"):
@@ -148,7 +151,7 @@ def cmd_run(args) -> int:
         db.close_open_blocks(time.time(), "restart")
         db.save_rules(cfg)
     ng = NetGuard(cfg, firewall, db, arp_static=arp_static, mode="live",
-                  show_packets=args.show_packets)
+                  show_packets=args.show_packets, lab_mode=lab, router_ips=router_ips)
     sniffer = Sniffer(ifaces, ng.handle_raw, cfg.bpf, cfg.queue_size)
     ng.sniffer = sniffer
     ng.start()
@@ -250,6 +253,35 @@ def cmd_replay(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    """Start the live NetGuard dashboard & interactive attack launcher without recorded pcaps."""
+    from .runtime import NetGuard
+
+    cfg = load_config(args.config)
+    firewall = Firewall(make_backend("dry-run"), cfg.firewall_chain, cfg.firewall_parent_chains)
+    db = open_database(cfg.db_url)
+    if db:
+        db.close_open_blocks(time.time(), "restart")
+        db.save_rules(cfg)
+    # Pin lab gateway MACs so live ARP spoofing launches fire immediately
+    arp_static = {
+        "172.16.0.1": "02:42:ac:10:00:01",
+        "172.16.0.65": "02:42:ac:10:00:41",
+        "198.51.100.1": "02:42:c6:33:64:01",
+    }
+    ng = NetGuard(cfg, firewall, db, arp_static=arp_static, mode="live", lab_mode=True, print_alerts=True)
+    ng.start()
+    try:
+        serve(ng, cfg, args.host, args.port)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ng.stop()
+        if db:
+            db.close_open_blocks(time.time(), "shutdown")
+    return 0
+
+
 def cmd_initdb(args) -> int:
     cfg = load_config(args.config)
     db = open_database(cfg.db_url, allow_fallback=False)
@@ -289,6 +321,11 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--host")
     rp.add_argument("--port", type=int)
     rp.set_defaults(func=cmd_replay)
+
+    s = sub.add_parser("serve", help="start live dashboard + interactive attack launcher (no recorded pcaps)")
+    s.add_argument("--host")
+    s.add_argument("--port", type=int)
+    s.set_defaults(func=cmd_serve)
 
     i = sub.add_parser("initdb", help="create database tables")
     i.set_defaults(func=cmd_initdb)

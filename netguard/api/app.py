@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..db.repo import ip_matches
+from ..launcher import build_catalog, live_launch
 from ..models import event, split_key
 
 if TYPE_CHECKING:
@@ -80,6 +81,27 @@ def create_app(ng: NetGuard) -> FastAPI:
     @app.get("/api/stats")
     def stats():
         return ng.stats()
+
+    @app.get("/api/topology")
+    def topology():
+        return ng.topology()
+
+    @app.get("/api/catalog")
+    def catalog():
+        return build_catalog(ng.cfg)
+
+    @app.post("/api/launch")
+    async def launch(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Invalid JSON payload") from None
+        if not isinstance(body, dict) or not body.get("type"):
+            raise HTTPException(400, "Missing 'type' field")
+        try:
+            return live_launch(ng, str(body["type"]), body)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/api/alerts")
     def alerts(
