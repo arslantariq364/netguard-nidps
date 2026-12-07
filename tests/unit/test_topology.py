@@ -223,7 +223,7 @@ def test_spoofed_flood_capped_and_mapped_to_internet(cfg):
             alerts=[],
         )
     # Also create >24 distinct flow keys to test capping & verdict priority
-    for p_idx, proto in enumerate(["TCP", "UDP", "ICMP", "ARP", "OTHER"]):
+    for proto in ["TCP", "UDP", "ICMP", "ARP", "OTHER"]:
         for dst in ["172.16.0.66", "172.16.0.67", "172.16.0.68", "172.16.0.10", "172.16.0.20", "198.51.100.50"]:
             if dst != "198.51.100.50":
                 ft.record(pkt(ts=1000.0, src_ip="198.51.100.50", dst_ip=dst, proto=proto), alerts=[])

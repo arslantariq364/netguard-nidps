@@ -7,7 +7,7 @@ import time
 from fastapi.testclient import TestClient
 
 from netguard.api.app import create_app
-from netguard.launcher import build_catalog, build_packets, live_launch
+from netguard.launcher import build_catalog, build_packets
 from netguard.respond.firewall import DryRunBackend, Firewall
 from netguard.runtime import NetGuard
 
