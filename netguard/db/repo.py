@@ -45,9 +45,19 @@ def make_engine(url: str) -> Engine:
 
 def ip_matches(query: str, *ips: str | None) -> bool:
     """Does any of `ips` equal `query`, or fall inside it when `query` is a subnet (a.b.c.0/24)?"""
+    return _ip_matches(_parse_network(query), query, *ips)
+
+
+def _parse_network(query: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
     try:
-        net = ipaddress.ip_network(query, strict=False)
+        return ipaddress.ip_network(query, strict=False)
     except ValueError:
+        return None
+
+
+def _ip_matches(net: ipaddress.IPv4Network | ipaddress.IPv6Network | None,
+                query: str, *ips: str | None) -> bool:
+    if net is None:
         return query in ips
     for ip in ips:
         try:
@@ -78,12 +88,15 @@ def _alert_row(a: Alert) -> dict[str, Any]:
     }
 
 
+def _alert_ip(value: Any) -> str | None:
+    return str(value).split("/")[0] if value is not None else None
+
+
 def _alert_out(row) -> dict[str, Any]:
     d = dict(row._mapping)
     d["time"] = datetime.fromtimestamp(d["ts"]).isoformat(timespec="seconds")
     for k in ("src_ip", "dst_ip"):
-        if d[k] is not None:
-            d[k] = str(d[k]).split("/")[0]
+        d[k] = _alert_ip(d[k])
     return d
 
 
@@ -135,13 +148,13 @@ class Database:
                 c.execute(insert(schema.traffic_1s), rows)
 
     def save_rules(self, cfg: Config) -> None:
+        rows = [
+            {"rule_id": rid, "enabled": r.enabled, "severity": r.severity.value,
+             "cooldown_s": r.cooldown_s, "params": r.params}
+            for rid, r in cfg.rules.items()
+        ]
         with self.engine.begin() as c:
             c.execute(delete(schema.rules))
-            rows = [
-                {"rule_id": rid, "enabled": r.enabled, "severity": r.severity.value,
-                 "cooldown_s": r.cooldown_s, "params": r.params}
-                for rid, r in cfg.rules.items()
-            ]
             if rows:
                 c.execute(insert(schema.rules), rows)
 
@@ -150,7 +163,8 @@ class Database:
                      attack: str | None = None, ip: str | None = None, severity: str | None = None,
                      rule_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         t = schema.alerts
-        q = select(t).order_by(t.c.ts.desc()).limit(min(max(limit, 1), 5000))
+        limit = min(max(limit, 1), 5000)
+        q = select(t).order_by(t.c.ts.desc(), t.c.id.desc()).limit(limit)
         if since is not None:
             q = q.where(t.c.ts >= since)
         if until is not None:
@@ -171,10 +185,17 @@ class Database:
             elif "/" not in ip:
                 q = q.where((t.c.src_ip == ip) | (t.c.dst_ip == ip))
             else:  # SQLite has no IP type: filter the subnet in Python
+                network = _parse_network(ip)
                 q = q.limit(None)
                 with self.engine.connect() as c:
-                    rows = [_alert_out(r) for r in c.execute(q)]
-                return [r for r in rows if ip_matches(ip, r["src_ip"], r["dst_ip"])][:limit]
+                    matches = []
+                    with c.execute(q) as rows:
+                        for row in rows:
+                            if _ip_matches(network, ip, _alert_ip(row.src_ip), _alert_ip(row.dst_ip)):
+                                matches.append(_alert_out(row))
+                                if len(matches) == limit:
+                                    break
+                    return matches
         with self.engine.connect() as c:
             return [_alert_out(r) for r in c.execute(q)]
 
@@ -196,7 +217,7 @@ class Database:
 
     def block_history(self, limit: int = 200) -> list[dict[str, Any]]:
         t = schema.blocks
-        q = select(t).order_by(t.c.blocked_at.desc()).limit(limit)
+        q = select(t).order_by(t.c.blocked_at.desc(), t.c.id.desc()).limit(limit)
         with self.engine.connect() as c:
             return [dict(r._mapping) for r in c.execute(q)]
 
