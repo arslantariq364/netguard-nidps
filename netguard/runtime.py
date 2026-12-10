@@ -8,7 +8,9 @@ thread (traffic totals, auto-unblock timer) and the FastAPI routes.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict, deque
@@ -19,8 +21,8 @@ from .capture.decoder import decode
 from .config import Config
 from .db.repo import Database, DbWriter
 from .detect.engine import DetectionEngine
-from .models import Alert, PacketSummary, event, ip_key, mac_key
-from .respond.firewall import Firewall
+from .models import Alert, PacketSummary, event, ip_key, mac_key, split_key
+from .respond.firewall import BlockRecord, Firewall
 from .respond.responder import Responder
 from .respond.risk import RiskTracker
 from .topology import FlowTracker, build_topology
@@ -29,6 +31,7 @@ from .traffic import TrafficStats
 log = logging.getLogger("netguard")
 
 SEVERITY_COLOUR = {"LOW": "\033[36m", "MEDIUM": "\033[33m", "HIGH": "\033[31m", "CRITICAL": "\033[35m"}
+_MAC_RE = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$", re.IGNORECASE)
 
 
 class NetGuard:
@@ -162,6 +165,33 @@ class NetGuard:
                   f"{a.dst_ip or '-':<15} risk {a.risk_score:>3}  {a.action}\n    {a.evidence}", flush=True)
 
     # ---- blocking -----------------------------------------------------------------------
+    def block(self, key: str, reason: str = "Manual block", ttl_seconds: float | None = None,
+              by: str = "dashboard") -> BlockRecord | None:
+        """Manually block an IP or MAC with whitelist protection, DB logging, and WS broadcast."""
+        kind, value = split_key(key)
+        if kind == "ip":
+            addr = ipaddress.ip_address(value)
+            norm_key = f"ip:{addr}"
+            if self.cfg.is_whitelisted(str(addr)):
+                raise PermissionError(f"{addr} is whitelisted and cannot be blocked")
+        else:
+            if not _MAC_RE.match(value):
+                raise ValueError(f"bad mac address: {value!r}")
+            norm_key = f"mac:{value.lower()}"
+        ttl = float(self.cfg.block_ttl_seconds if ttl_seconds is None else ttl_seconds)
+        if ttl <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        now = time.time()
+        label = f"{reason.strip() or 'Manual block'} ({by})"
+        with self._lock:
+            rec = self.firewall.block(norm_key, label, now, ttl)
+        if rec is None:
+            return None
+        if self.writer:
+            self.writer.put_block(rec.key, rec.reason, rec.alert_id, rec.blocked_at, rec.expires_at)
+        self.hub.publish(event("block", rec.to_dict()))
+        return rec
+
     def unblock(self, key: str, by: str = "dashboard") -> bool:
         with self._lock:
             rec = self.firewall.unblock(key)

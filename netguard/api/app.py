@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -79,7 +80,14 @@ def create_app(ng: NetGuard) -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "mode": ng.mode, "database": ng.db.ping() if ng.db else None}
+        return {
+            "ok": True,
+            "mode": ng.mode,
+            "database": ng.db.ping() if ng.db else None,
+            "firewall": ng.firewall.mode,
+            "blocked": len(ng.firewall.blocks),
+            "ws_clients": len(ng.hub.clients),
+        }
 
     @app.get("/api/stats")
     def stats():
@@ -155,6 +163,34 @@ def create_app(ng: NetGuard) -> FastAPI:
             out.append(d)
         return out
 
+    @app.post("/api/blocks")
+    async def create_block(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Invalid JSON payload") from None
+        if not isinstance(body, dict) or not isinstance(body.get("key"), str):
+            raise HTTPException(400, "Missing 'key' field")
+        raw_ttl = body.get("ttl_seconds")
+        ttl: float | None = None
+        if raw_ttl is not None:
+            if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, int | float) or not math.isfinite(raw_ttl):
+                raise HTTPException(400, "Invalid 'ttl_seconds' value")
+            ttl = float(raw_ttl)
+        reason = str(body.get("reason") or "Manual block")
+        try:
+            rec = ng.block(body["key"].strip(), reason=reason, ttl_seconds=ttl, by="dashboard")
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if rec is None:
+            raise HTTPException(409, f"{body['key'].strip()} is already blocked")
+        d = rec.to_dict()
+        acl = ng.responder.acl
+        d["cisco_acl"] = acl.deny_line(d["value"]) if d["kind"] == "ip" and acl.is_external(d["value"]) else None
+        return d
+
     @app.get("/api/blocks/history")
     def block_history(limit: int = Query(200, ge=1, le=5000)):
         return ng.db.block_history(limit) if ng.db else []
@@ -175,8 +211,14 @@ def create_app(ng: NetGuard) -> FastAPI:
         return ng.risk.top(time.time(), n)
 
     @app.get("/api/acl", response_class=PlainTextResponse)
-    def acl():
-        return ng.acl_text()
+    def acl(download: bool = Query(False, description="download as netguard-acl.txt")):
+        text = ng.acl_text()
+        if download:
+            return PlainTextResponse(
+                text,
+                headers={"Content-Disposition": 'attachment; filename="netguard-acl.txt"'},
+            )
+        return text
 
     @app.get("/api/traffic")
     def traffic(seconds: int = Query(120, ge=1, le=3600)):

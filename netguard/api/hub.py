@@ -48,15 +48,26 @@ class Hub:
             self.queue.put_nowait(msg)
         except asyncio.QueueFull:
             self.dropped += 1
+            if self.dropped == 1 or self.dropped % 1000 == 0:
+                log.warning("websocket hub queue full; %d event(s) dropped", self.dropped)
+
+    async def _send_one(self, ws: WebSocket, data: str) -> WebSocket | None:
+        try:
+            await asyncio.wait_for(ws.send_text(data), timeout=2)
+            self.sent += 1
+            return None
+        except Exception:
+            return ws
 
     async def run(self) -> None:
         assert self.queue is not None
         while True:
             msg = await self.queue.get()
+            clients = list(self.clients)
+            if not clients:
+                continue
             data = json.dumps(msg, default=str)
-            for ws in list(self.clients):
-                try:
-                    await asyncio.wait_for(ws.send_text(data), timeout=2)
-                    self.sent += 1
-                except Exception:
+            failed = await asyncio.gather(*(self._send_one(ws, data) for ws in clients))
+            for ws in failed:
+                if ws is not None:
                     self.clients.discard(ws)
