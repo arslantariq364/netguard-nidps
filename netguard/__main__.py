@@ -14,8 +14,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -25,6 +27,24 @@ from .db.repo import Database
 from .respond.firewall import Firewall, make_backend
 
 log = logging.getLogger("netguard")
+
+
+@contextlib.contextmanager
+def _sigterm_as_exit():
+    """Convert SIGTERM into SystemExit so finally-block firewall/DB cleanup always runs."""
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "SIGTERM"):
+        yield
+        return
+    prev = signal.getsignal(signal.SIGTERM)
+
+    def _handle(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _handle)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, prev)
 
 
 def open_database(url: str, allow_fallback: bool = True) -> Database | None:
@@ -156,26 +176,27 @@ def cmd_run(args) -> int:
     ng.sniffer = sniffer
     ng.start()
     code = 0
-    try:
-        sniffer.start()
-        if args.no_api:
-            print("NetGuard running, alerts below. Ctrl+C to stop.", flush=True)
-            while True:
-                time.sleep(1)
-        else:
-            serve(ng, cfg, args.host, args.port)
-    except CaptureError as e:
-        print(f"{e}\nCheck the interface name (-i) and that you used sudo.", file=sys.stderr)
-        code = 2
-    except KeyboardInterrupt:
-        pass
-    finally:
-        sniffer.stop()
-        ng.stop()
-        if db:
-            db.close_open_blocks(time.time(), "shutdown")
-        firewall.teardown()
-        print("NetGuard stopped; all blocks removed.")
+    with _sigterm_as_exit():
+        try:
+            sniffer.start()
+            if args.no_api:
+                print("NetGuard running, alerts below. Ctrl+C to stop.", flush=True)
+                while True:
+                    time.sleep(1)
+            else:
+                serve(ng, cfg, args.host, args.port)
+        except CaptureError as e:
+            print(f"{e}\nCheck the interface name (-i) and that you used sudo.", file=sys.stderr)
+            code = 2
+        except (KeyboardInterrupt, SystemExit):
+            pass
+        finally:
+            sniffer.stop()
+            ng.stop()
+            if db:
+                db.close_open_blocks(time.time(), "shutdown")
+            firewall.teardown()
+            print("NetGuard stopped; all blocks removed.")
     return code
 
 
@@ -271,14 +292,15 @@ def cmd_serve(args) -> int:
     }
     ng = NetGuard(cfg, firewall, db, arp_static=arp_static, mode="live", lab_mode=True, print_alerts=True)
     ng.start()
-    try:
-        serve(ng, cfg, args.host, args.port)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        ng.stop()
-        if db:
-            db.close_open_blocks(time.time(), "shutdown")
+    with _sigterm_as_exit():
+        try:
+            serve(ng, cfg, args.host, args.port)
+        except (KeyboardInterrupt, SystemExit):
+            pass
+        finally:
+            ng.stop()
+            if db:
+                db.close_open_blocks(time.time(), "shutdown")
     return 0
 
 

@@ -182,6 +182,10 @@ class NetGuard:
         with self._lock:
             self.risk.reset()
             self.engine = DetectionEngine(self.cfg, self.arp_static)
+            self.responder.blocked_hits = 0
+            self.recent_alerts.clear()
+            self.alert_count = 0
+            self.ingress_skipped = 0
         self.flows.reset()
         self.hub.publish(event("reset", {"at": time.time()}))
 
