@@ -28,7 +28,7 @@ class AclGenerator:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return False
-        return not any(addr in net for net in self.internal)
+        return addr.version == 4 and not any(addr in net for net in self.internal)
 
     @staticmethod
     def deny_line(ip: str) -> str:
@@ -37,8 +37,14 @@ class AclGenerator:
     def full_config(self, entries: list[tuple[str, str]], now: float | None = None) -> str:
         """entries: (ip, reason) for every blocked IP. Returns text ready to paste into R2."""
         stamp = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S") if now else ""
-        external = [(ip, r) for ip, r in entries if self.is_external(ip)]
-        internal = [(ip, r) for ip, r in entries if not self.is_external(ip)]
+        seen: set[str] = set()
+        unique: list[tuple[str, str]] = []
+        for ip, reason in entries:
+            if ip not in seen:
+                seen.add(ip)
+                unique.append((ip, reason))
+        external = [(ip, r) for ip, r in unique if self.is_external(ip)]
+        internal = [(ip, r) for ip, r in unique if not self.is_external(ip)]
         lines = [f"! NetGuard ACL for {self.router}, {len(external)} blocked host(s) {stamp}".rstrip()]
         for ip, reason in external:
             lines.append(f"! {ip}: {reason}")
