@@ -50,7 +50,7 @@ class RiskTracker:
                     self._prune(now)
                 s = self._scores[key] = Score(0.0, now)
             s.value = min(100.0, self._decayed(s, now) + points)
-            s.updated = now
+            s.updated = max(s.updated, now)
             s.last_attack = attack or s.last_attack
             s.alerts += 1
             return round(s.value)
@@ -70,7 +70,7 @@ class RiskTracker:
             for k in [k for k, s in self._scores.items() if self._decayed(s, now) <= 0]:
                 del self._scores[k]
         rows = [r for r in rows if r["score"] > 0]
-        rows.sort(key=lambda r: r["score"], reverse=True)
+        rows.sort(key=lambda r: (-r["score"], -r["alerts"], r["key"]))
         return rows[:n]
 
     def reset(self, key: str | None = None) -> None:

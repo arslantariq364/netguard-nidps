@@ -1,9 +1,13 @@
 import asyncio
+import subprocess
+
+import pytest
 
 from netguard.api.hub import Hub
 from netguard.models import Alert, Severity
+from netguard.respond import firewall as fw_mod
 from netguard.respond.acl import AclGenerator
-from netguard.respond.firewall import DryRunBackend, Firewall
+from netguard.respond.firewall import DryRunBackend, Firewall, IptablesBackend
 from netguard.respond.responder import Responder
 from netguard.respond.risk import RiskTracker
 
@@ -187,3 +191,51 @@ def test_hub_prunes_failing_clients():
         assert dead not in hub.clients
 
     asyncio.run(exercise())
+
+
+# ---- prevention hardening --------------------------------------------------------------------
+def test_iptables_backend_returns_false_on_timeout(monkeypatch):
+    def timeout_run(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd="iptables", timeout=5.0)
+
+    monkeypatch.setattr(fw_mod.subprocess, "run", timeout_run)
+    backend = IptablesBackend("iptables", timeout=5.0)
+    assert backend.run(["iptables", "-I", "NETGUARD", "1", "-s", "198.51.100.50", "-j", "DROP"]) is False
+
+
+def test_firewall_validates_ip_and_mac_targets():
+    fw = Firewall(DryRunBackend())
+    with pytest.raises(ValueError):
+        fw.block("ip:not-an-ip", "bad", now=1.0, ttl=60)
+    with pytest.raises(ValueError):
+        fw.block("mac:not-a-mac", "bad", now=1.0, ttl=60)
+    rec = fw.block("mac:02:42:AC:10:00:14", "spoof", now=1.0, ttl=60)
+    assert rec is not None
+    assert fw.backend.commands[-1][-3] == "02:42:ac:10:00:14"
+
+
+def test_acl_skips_ipv6_and_deduplicates_ips():
+    acl = AclGenerator()
+    assert acl.is_external("2001:db8::1") is False
+    text = acl.full_config([
+        ("198.51.100.50", "scan"),
+        ("198.51.100.50", "synflood"),
+        ("2001:db8::1", "ipv6"),
+    ])
+    assert text.count("deny ip host 198.51.100.50 any") == 1
+    assert "deny ip host 2001:db8::1" not in text
+    assert "1 blocked host(s)" in text
+
+
+def test_risk_monotonic_timestamp_and_deterministic_top():
+    r = RiskTracker(decay_per_minute=60)  # 1 point/sec
+    assert r.add("k", 40, now=100.0) == 40
+    # Out-of-order older packet must not rewind s.updated backwards
+    assert r.add("k", 10, now=80.0) == 50
+    assert r.get("k", now=105.0) == 45
+
+    r2 = RiskTracker(decay_per_minute=0)
+    r2.add("ip:2.2.2.2", 40, now=10.0)
+    r2.add("ip:1.1.1.1", 20, now=10.0)
+    r2.add("ip:1.1.1.1", 20, now=11.0)
+    assert [row["key"] for row in r2.top(now=12.0)] == ["ip:1.1.1.1", "ip:2.2.2.2"]
