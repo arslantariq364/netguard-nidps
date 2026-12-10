@@ -15,8 +15,9 @@ def _alert(
     dst_ip: str | None = "172.16.0.66",
     evidence: str = "syn=120",
     block_key: str | None = "ip:198.51.100.50",
+    alert_id: str | None = None,
 ) -> Alert:
-    return Alert(
+    kw: dict = dict(
         ts=ts,
         rule_id=rule_id,
         attack=attack,
@@ -27,6 +28,9 @@ def _alert(
         evidence=evidence,
         block_key=block_key,
     )
+    if alert_id is not None:
+        kw["id"] = alert_id
+    return Alert(**kw)
 
 
 def _fresh_db() -> Database:
@@ -44,8 +48,8 @@ def test_insert_and_query_alerts_filters_and_order() -> None:
     db = _fresh_db()
     db.insert_alerts([
         _alert(ts=10.0, rule_id="R1", attack="SYN Flood", severity=Severity.CRITICAL, src_ip="198.51.100.50"),
-        _alert(ts=20.0, rule_id="R2", attack="Port Scan", severity=Severity.MEDIUM, src_ip="198.51.100.77"),
-        _alert(ts=20.0, rule_id="R3", attack="UDP Flood", severity=Severity.HIGH, src_ip="203.0.113.9", dst_ip="192.0.2.10"),
+        _alert(ts=20.0, rule_id="R2", attack="Port Scan", severity=Severity.MEDIUM, src_ip="198.51.100.77", alert_id="0001"),
+        _alert(ts=20.0, rule_id="R3", attack="UDP Flood", severity=Severity.HIGH, src_ip="203.0.113.9", dst_ip="192.0.2.10", alert_id="0002"),
     ])
 
     all_rows = db.query_alerts()
