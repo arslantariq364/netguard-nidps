@@ -24,6 +24,7 @@
 | [docs/DESIGN.md](docs/DESIGN.md) | Contracts, DB schemas (local & cloud), REST/WS specs, 5-tab UI, VLSM/lab IPs | Modifying schemas, endpoints, dashboard, or lab IPs |
 | [docs/SKILLS.md](docs/SKILLS.md) | Tech competencies, rule/API playbooks, CI gates (`ruff`, `shellcheck`, `pytest`), runbooks | Adding rules, debugging, or onboarding |
 | [docs/capture-and-detection.md](docs/capture-and-detection.md) | Beginner walkthrough of `capture/` and `detect/` | Explaining packet decoding/rules |
+| [docs/prevention-and-api.md](docs/prevention-and-api.md) | Walkthrough of `respond/` and `api/`, post-proposal changes & demo steps | Explaining risk, iptables, ACLs, API security |
 | [docs/superpowers/specs/2026-12-07-live-topology-design.md](docs/superpowers/specs/2026-12-07-live-topology-design.md) | Detailed design spec for Host-as-Router live topology | Working on `topology.py` or `dashboard/topology.js` |
 | [cloud/README.md](cloud/README.md) | Vercel + Neon serverless Cloud Attack Lab documentation | Working on or deploying `cloud/` |
 | [docs/team_plan.md](docs/team_plan.md) | Historical proposal-vs-code deltas & status log | Preparing report/demo updates |
