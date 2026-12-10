@@ -37,6 +37,16 @@ def test_top_drops_zero_scores():
     assert [x["key"] for x in r.top(120)] == ["b"]  # a: 10 - 2 min x 5 = 0
 
 
+def test_risk_bounds_memory_under_flood():
+    r = RiskTracker(decay_per_minute=5, max_keys=10)
+    for i in range(50):
+        r.add(f"ip:203.0.113.{i}", 10, now=float(i))
+    assert len(r._scores) <= 10
+    # After decay window (> 2 min for score 10), stale keys prune cleanly first.
+    r.add("ip:198.51.100.99", 40, now=500.0)
+    assert len(r._scores) == 1 and r.get("ip:198.51.100.99", 500.0) == 40
+
+
 # ---- responder ----------------------------------------------------------------------------------
 def test_two_high_alerts_block(cfg):
     resp, fw = make(cfg)

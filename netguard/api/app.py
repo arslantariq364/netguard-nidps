@@ -44,7 +44,10 @@ def _hostname(host_header: str) -> str:
 def _same_origin(origin: str | None, host_header: str) -> bool:
     if not origin:  # not a browser (curl, scripts)
         return True
-    return origin.split("://", 1)[-1].rstrip("/") == host_header
+    scheme, sep, rest = origin.partition("://")
+    if not sep or scheme.lower() not in ("http", "https"):
+        return False
+    return rest.rstrip("/").lower() == host_header.lower()
 
 
 def create_app(ng: NetGuard) -> FastAPI:
@@ -137,7 +140,8 @@ def create_app(ng: NetGuard) -> FastAPI:
             return ng.db.alert_counts(since)
         counts: dict[str, int] = {}
         for r in ng.recent_alerts:
-            counts[r["attack"]] = counts.get(r["attack"], 0) + 1
+            if since is None or r["ts"] >= since:
+                counts[r["attack"]] = counts.get(r["attack"], 0) + 1
         return counts
 
     @app.get("/api/blocks")
@@ -158,12 +162,13 @@ def create_app(ng: NetGuard) -> FastAPI:
     @app.post("/api/blocks/{key}/unblock")
     def unblock(key: str):
         try:
-            split_key(key)
+            kind, value = split_key(key)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        if not ng.unblock(key, by="dashboard"):
-            raise HTTPException(404, f"{key} is not blocked")
-        return {"ok": True, "key": key}
+        norm_key = f"{kind}:{value.lower()}" if kind == "mac" else key
+        if not ng.unblock(norm_key, by="dashboard"):
+            raise HTTPException(404, f"{norm_key} is not blocked")
+        return {"ok": True, "key": norm_key}
 
     @app.get("/api/scores")
     def scores(n: int = Query(10, ge=1, le=100)):

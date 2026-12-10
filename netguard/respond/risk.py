@@ -21,18 +21,33 @@ class Score:
 
 
 class RiskTracker:
-    def __init__(self, decay_per_minute: float = 5.0) -> None:
+    """Thread-safe 0-100 risk score per attacker key with linear decay and bounded memory."""
+
+    def __init__(self, decay_per_minute: float = 5.0, max_keys: int = 50_000) -> None:
         self.decay = decay_per_minute / 60.0
+        self.max_keys = max(1, max_keys)
         self._scores: dict[str, Score] = {}
         self._lock = threading.Lock()
 
     def _decayed(self, s: Score, now: float) -> float:
         return max(0.0, s.value - self.decay * max(0.0, now - s.updated))
 
+    def _prune(self, now: float) -> None:
+        for k in [k for k, s in self._scores.items() if self._decayed(s, now) <= 0]:
+            del self._scores[k]
+        if len(self._scores) >= self.max_keys:
+            # All keys still active (e.g. randomized-source flood): drop oldest 10%.
+            victim_count = max(1, self.max_keys // 10)
+            oldest = sorted(self._scores.items(), key=lambda item: item[1].updated)[:victim_count]
+            for k, _ in oldest:
+                del self._scores[k]
+
     def add(self, key: str, points: int, now: float, attack: str = "") -> int:
         with self._lock:
             s = self._scores.get(key)
             if s is None:
+                if len(self._scores) >= self.max_keys:
+                    self._prune(now)
                 s = self._scores[key] = Score(0.0, now)
             s.value = min(100.0, self._decayed(s, now) + points)
             s.updated = now

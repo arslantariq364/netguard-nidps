@@ -119,7 +119,8 @@ class Firewall:
             self.blocks.clear()
 
     def is_blocked(self, key: str) -> bool:
-        return key in self.blocks
+        with self._lock:
+            return key in self.blocks
 
     def block(self, key: str, reason: str, now: float, ttl: float, alert_id: str | None = None
               ) -> BlockRecord | None:
