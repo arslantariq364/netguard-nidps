@@ -31,6 +31,7 @@ class Hub:
 
     def detach(self) -> None:
         self.loop = None
+        self.clients.clear()
 
     def publish(self, msg: dict[str, Any]) -> None:
         loop = self.loop

@@ -116,14 +116,49 @@ def test_api_refuses_other_websites(live):
         assert client.post("/api/reset").status_code == 403
         evil = {"X-NetGuard": "1", "Origin": "http://evil.example"}
         assert client.post(url, headers=evil).status_code == 403
+        assert client.post(url, headers={"X-NetGuard": "1", "Origin": "null"}).status_code == 403
+        assert client.post(url, headers={"X-NetGuard": "1", "Origin": "file://testserver"}).status_code == 403
         rebind = {"Host": "evil.example:8000"}  # DNS rebinding: evil.example resolved to 127.0.0.1
         assert client.get("/api/alerts", headers=rebind).status_code == 403
         assert live.firewall.blocks  # still blocked
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect("/ws", headers={"Origin": "http://evil.example"}) as ws:
                 ws.receive_json()
-        ok = {"X-NetGuard": "1", "Origin": "http://testserver"}
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws", headers={"Origin": "null"}) as ws:
+                ws.receive_json()
+        ok = {"X-NetGuard": "1", "Origin": "http://TESTSERVER"}
         assert client.post(url, headers=ok).status_code == 200
+
+
+def test_alert_summary_since_without_db(cfg):
+    ng = NetGuard(cfg, Firewall(DryRunBackend()), db=None, print_alerts=False)
+    scan(ng, src="198.51.100.50", t0=100.0)
+    scan(ng, src="198.51.100.51", t0=200.0)
+    client = TestClient(create_app(ng), headers={"X-NetGuard": "1"})
+    with client:
+        assert client.get("/api/alerts/summary").json() == {"Port Scan": 4}
+        assert client.get("/api/alerts/summary", params={"since": 150.0}).json() == {"Port Scan": 2}
+        assert client.get("/api/alerts/summary", params={"since": 300.0}).json() == {}
+
+
+def test_unblock_normalizes_mac_case(live):
+    live.firewall.block("mac:02:42:ac:10:00:14", "ARP Spoofing", now=time.time(), ttl=600)
+    client = TestClient(create_app(live), headers={"X-NetGuard": "1"})
+    with client:
+        r = client.post("/api/blocks/mac:02:42:AC:10:00:14/unblock")
+        assert r.status_code == 200
+        assert r.json() == {"ok": True, "key": "mac:02:42:ac:10:00:14"}
+        assert client.get("/api/blocks").json() == []
+
+
+def test_api_validates_positive_query_bounds(live):
+    client = TestClient(create_app(live), headers={"X-NetGuard": "1"})
+    with client:
+        assert client.get("/api/traffic", params={"seconds": 0}).status_code == 422
+        assert client.get("/api/traffic", params={"seconds": -5}).status_code == 422
+        assert client.get("/api/alerts", params={"limit": 0}).status_code == 422
+        assert client.get("/api/alerts", params={"limit": -1}).status_code == 422
 
 
 def test_timer_unblocks_after_ttl(live):
