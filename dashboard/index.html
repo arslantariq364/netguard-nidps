@@ -244,10 +244,27 @@
       <div class="panel">
         <div class="panel-head">
           <h2>Cisco ACL for R2 <small>paste into Packet Tracer CLI</small></h2>
-          <button id="copy-acl" type="button" class="ghost">Copy ACL</button>
+          <div style="display:flex;gap:8px">
+            <button id="copy-acl" type="button" class="ghost">Copy ACL</button>
+            <button id="download-acl" type="button" class="ghost">Download .txt</button>
+          </div>
         </div>
         <pre id="acl"></pre>
       </div>
+    </div>
+
+    <div class="panel mt">
+      <div class="panel-head">
+        <h2>Block history <small id="block-history-count">from database</small></h2>
+        <button id="refresh-block-history" type="button" class="ghost">Refresh</button>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Blocked at</th><th>Host</th><th>Reason</th><th>Status</th></tr></thead>
+          <tbody id="block-history"></tbody>
+        </table>
+      </div>
+      <p id="block-history-empty" class="empty">No historical blocks recorded yet.</p>
     </div>
   </section>
 
