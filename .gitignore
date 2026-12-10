@@ -12,3 +12,4 @@ results/*.png
 !results/.gitkeep
 captures/
 netguard_demo.db*
+.DS_Store
