@@ -96,6 +96,7 @@ function showTab(name, push = true) {
   }
   if (name === "blocked") {
     refreshAcl();
+    loadBlockHistory();
   }
 }
 
@@ -543,6 +544,46 @@ async function refreshAcl() {
   try { $("acl").textContent = await api("/api/acl"); } catch { /* server restarting */ }
 }
 
+function downloadAcl() {
+  const text = $("acl").textContent || "";
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "netguard-acl.txt";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function loadBlockHistory() {
+  try {
+    const rows = await api("/api/blocks/history?limit=100");
+    const tbody = $("block-history");
+    tbody.replaceChildren();
+    $("block-history-empty").hidden = rows.length > 0;
+    $("block-history-count").textContent = `${rows.length} record${rows.length === 1 ? "" : "s"}`;
+    for (const row of rows) {
+      const tr = el("tr");
+      const statusTd = el("td");
+      if (row.unblocked_at) {
+        const by = row.unblocked_by || "timer";
+        statusTd.append(el("span", "tag LOW", `Unblocked (${by}) ${fmtTime(row.unblocked_at)}`));
+      } else {
+        statusTd.append(el("span", "tag blocked", "Active"));
+      }
+      tr.append(
+        el("td", "mono", new Date(row.blocked_at * 1000).toLocaleString([], { hour12: false })),
+        el("td", "mono", hostOf(row.block_key)),
+        el("td", "", row.reason || "–"),
+        statusTd,
+      );
+      tbody.append(tr);
+    }
+  } catch { /* database may be offline */ }
+}
+
 async function loadRules() {
   try {
     const rules = await api("/api/rules");
@@ -670,6 +711,7 @@ function connect() {
         }).catch(() => {});
         toast(`Blocked ${d.value}: ${d.reason}`, "block");
         refreshAcl();
+        loadBlockHistory();
         break;
       }
       case "unblock":
@@ -677,6 +719,7 @@ function connect() {
         state.blocks.delete(d.key);
         renderBlocks();
         refreshAcl();
+        loadBlockHistory();
         if (topo) topo.onBlocks(state.blocks);
         toast(`Unblocked ${hostOf(d.key)} (${d.by})`, "ok");
         break;
@@ -700,6 +743,7 @@ function connect() {
         renderBlocks();
         renderScores([]);
         refreshAcl();
+        loadBlockHistory();
         $("live-title").textContent = "Listening for live packets";
         $("live-sub").textContent = "Host Router · NetGuard IDPS";
         setLiveState("idle", "");
@@ -739,6 +783,7 @@ async function loadInitial() {
       topo.onScores(scores);
     }
     refreshAcl();
+    loadBlockHistory();
     loadRules();
     search();
   } catch (e) {
@@ -752,6 +797,8 @@ if (topo) {
 
 $("search").addEventListener("submit", search);
 $("copy-acl").onclick = () => copyText($("acl").textContent);
+$("download-acl").onclick = downloadAcl;
+$("refresh-block-history").onclick = loadBlockHistory;
 $("copy-lab-cmd").onclick = () => copyText($("lab-cmd").textContent);
 $("clear-feed").onclick = clearFeed;
 $("feed-query").addEventListener("input", filterFeed);
