@@ -1,3 +1,6 @@
+import asyncio
+
+from netguard.api.hub import Hub
 from netguard.models import Alert, Severity
 from netguard.respond.acl import AclGenerator
 from netguard.respond.firewall import DryRunBackend, Firewall
@@ -129,3 +132,58 @@ def test_acl_skips_internal_hosts():
     text = AclGenerator().full_config([("172.16.0.10", "dns tunnel")])
     assert "deny ip host 172.16.0.10 any" not in text
     assert "internal 172.16.0.10" in text
+
+
+def test_acl_empty_and_mixed_with_timestamp():
+    empty = AclGenerator().full_config([])
+    assert "no ip access-list extended NETGUARD-BLOCK" in empty
+    assert "permit ip any any" in empty
+    mixed = AclGenerator().full_config([("198.51.100.50", "scan"), ("172.16.0.10", "dns")], now=1700000000.0)
+    assert "1 blocked host(s) 202" in mixed
+    assert "deny ip host 198.51.100.50 any" in mixed
+    assert "internal 172.16.0.10 not in edge ACL" in mixed
+
+
+# ---- WebSocket Hub -----------------------------------------------------------------------------------
+def test_hub_detached_publish_and_drop_counting():
+    hub = Hub()
+    hub.publish({"type": "tick", "data": {}})  # no-op while detached
+
+    async def exercise():
+        hub.attach(asyncio.get_running_loop())
+        hub.queue = asyncio.Queue(maxsize=1)
+        hub._put({"type": "a"})
+        hub._put({"type": "b"})
+        assert hub.dropped == 1
+        hub.clients.add(object())
+        hub.detach()
+        assert hub.clients == set() and hub.loop is None
+
+    asyncio.run(exercise())
+
+
+def test_hub_prunes_failing_clients():
+    class DeadSocket:
+        async def send_text(self, _data: str) -> None:
+            raise RuntimeError("socket closed")
+
+    class GoodSocket:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        async def send_text(self, data: str) -> None:
+            self.messages.append(data)
+
+    async def exercise():
+        hub = Hub()
+        hub.attach(asyncio.get_running_loop())
+        dead, good = DeadSocket(), GoodSocket()
+        hub.clients.update({dead, good})
+        task = asyncio.create_task(hub.run())
+        hub.publish({"type": "alert", "data": {"id": "1"}})
+        await asyncio.sleep(0.05)
+        task.cancel()
+        assert good.messages and hub.sent == 1
+        assert dead not in hub.clients
+
+    asyncio.run(exercise())

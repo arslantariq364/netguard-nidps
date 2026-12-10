@@ -114,7 +114,7 @@ def create_app(ng: NetGuard) -> FastAPI:
         ip: str | None = Query(None, description="IP, or a subnet like 198.51.100.0/24 (PostgreSQL)"),
         severity: str | None = None,
         rule_id: str | None = None,
-        limit: int = Query(200, le=5000),
+        limit: int = Query(200, ge=1, le=5000),
     ):
         if ng.db is not None:
             return ng.db.query_alerts(since=since, until=until, attack=attack, ip=ip,
@@ -179,7 +179,7 @@ def create_app(ng: NetGuard) -> FastAPI:
         return ng.acl_text()
 
     @app.get("/api/traffic")
-    def traffic(seconds: int = Query(120, le=3600)):
+    def traffic(seconds: int = Query(120, ge=1, le=3600)):
         return list(ng.traffic.history)[-seconds:]
 
     @app.get("/api/rules")

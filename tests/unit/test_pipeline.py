@@ -152,6 +152,15 @@ def test_unblock_normalizes_mac_case(live):
         assert client.get("/api/blocks").json() == []
 
 
+def test_api_validates_positive_query_bounds(live):
+    client = TestClient(create_app(live), headers={"X-NetGuard": "1"})
+    with client:
+        assert client.get("/api/traffic", params={"seconds": 0}).status_code == 422
+        assert client.get("/api/traffic", params={"seconds": -5}).status_code == 422
+        assert client.get("/api/alerts", params={"limit": 0}).status_code == 422
+        assert client.get("/api/alerts", params={"limit": -1}).status_code == 422
+
+
 def test_timer_unblocks_after_ttl(live):
     scan(live, t0=time.time() - 700)  # blocked 700 s ago, TTL 600 s
     assert live.firewall.blocks
