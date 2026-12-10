@@ -1,5 +1,6 @@
 """End to end without a network: pcap -> decoder -> engine -> responder -> database -> API."""
 
+import asyncio
 import json
 import os
 import time
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from scapy.utils import rdpcap
 
 from netguard.api.app import create_app
+from netguard.api.hub import Hub
 from netguard.db.repo import Database
 from netguard.models import PacketSummary
 from netguard.respond.firewall import DryRunBackend, Firewall
@@ -190,3 +192,78 @@ def test_packet_summary_is_the_contract():
     fields = set(PacketSummary.__dataclass_fields__)
     for needed in ("ts", "src_ip", "dst_ip", "sport", "dport", "tcp_flags", "icmp_type", "arp_psrc", "payload"):
         assert needed in fields
+
+
+def test_manual_block_api_acl_download_and_health(live):
+    client = TestClient(create_app(live), headers={"X-NetGuard": "1"})
+    with client:
+        health = client.get("/api/health").json()
+        assert health["ok"] is True
+        assert health["firewall"] == "dry-run"
+        assert health["blocked"] == 0
+        assert health["ws_clients"] == 0
+
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "hello"
+            r = client.post("/api/blocks", json={"key": "ip:198.51.100.99", "reason": "Manual quarantine", "ttl_seconds": 120})
+            assert r.status_code == 200
+            body = r.json()
+            assert body["key"] == "ip:198.51.100.99"
+            assert body["cisco_acl"] == "deny ip host 198.51.100.99 any"
+            msg = ws.receive_json()
+            assert msg["type"] == "block"
+            assert msg["data"]["key"] == "ip:198.51.100.99"
+
+        # Duplicate block -> 409; whitelisted -> 403; invalid inputs -> 400
+        assert client.post("/api/blocks", json={"key": "ip:198.51.100.99"}).status_code == 409
+        assert client.post("/api/blocks", json={"key": "ip:172.16.0.66"}).status_code == 403
+        assert client.post("/api/blocks", json={"key": "ip:not-an-ip"}).status_code == 400
+        assert client.post("/api/blocks", json={"key": "mac:bad"}).status_code == 400
+        assert client.post("/api/blocks", json={"key": "ip:198.51.100.88", "ttl_seconds": -5}).status_code == 400
+        assert client.post("/api/blocks", json={"key": "ip:198.51.100.88", "ttl_seconds": True}).status_code == 400
+        assert client.post("/api/blocks", json={}).status_code == 400
+        assert client.post("/api/blocks", content=b"{bad", headers={"X-NetGuard": "1", "Content-Type": "application/json"}).status_code == 400
+
+        r_mac = client.post("/api/blocks", json={"key": "mac:02:42:AC:10:00:99"})
+        assert r_mac.status_code == 200
+        assert r_mac.json()["key"] == "mac:02:42:ac:10:00:99"
+        assert r_mac.json()["cisco_acl"] is None
+
+        dl = client.get("/api/acl", params={"download": "true"})
+        assert dl.status_code == 200
+        assert 'filename="netguard-acl.txt"' in dl.headers.get("content-disposition", "")
+        assert "deny ip host 198.51.100.99 any" in dl.text
+
+        live.writer._flush()
+        assert any(row["block_key"] == "ip:198.51.100.99" for row in live.db.block_history())
+
+
+def test_hub_broadcasts_concurrently_without_slow_client_head_of_line_blocking():
+    class SlowSocket:
+        async def send_text(self, _data: str) -> None:
+            await asyncio.sleep(0.25)
+
+    class FastSocket:
+        def __init__(self) -> None:
+            self.done_at: float | None = None
+
+        async def send_text(self, _data: str) -> None:
+            self.done_at = time.monotonic()
+
+    async def exercise():
+        hub = Hub()
+        hub.attach(asyncio.get_running_loop())
+        slow, fast = SlowSocket(), FastSocket()
+        hub.clients.update({slow, fast})
+        task = asyncio.create_task(hub.run())
+        started = time.monotonic()
+        hub.publish({"type": "alert", "data": {"id": "1"}})
+        while fast.done_at is None and time.monotonic() - started < 1.0:
+            await asyncio.sleep(0.01)
+        elapsed = (fast.done_at or time.monotonic()) - started
+        await asyncio.sleep(0.3)
+        task.cancel()
+        assert fast.done_at is not None and elapsed < 0.1
+        assert hub.sent == 2
+
+    asyncio.run(exercise())
