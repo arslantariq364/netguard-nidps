@@ -15,11 +15,14 @@ script) is the shared doc: https://claude.ai/artifact/XQ9moYLJ1nSYQpeHfswrz7
 | Ping sweep test | `nmap -sn` | `nmap -sn -PE` from the attacker subnet | same-subnet `-sn` sends ARP, not ICMP |
 | Database | SQLite | PostgreSQL 16 (SQLite fallback) | team decision; INET subnet search |
 | SYN flood test rate | `--flood` | 1,000/s for measured runs, one `--flood` stress run | Python capture keeps up at 1,000/s |
+| Edge ACL regeneration | append deny rule | `no ip access-list extended NETGUARD-BLOCK` + internal hosts as comments | prevents denies landing below `permit ip any any` |
+| Local API security | bind `127.0.0.1` only | `Host` allow-list + `X-NetGuard: 1` header + `Origin` check | prevents cross-site requests and DNS rebinding |
 
-## Status (2026-11-22)
+## Status (2026-12-10)
 
-- 83 automated tests pass (SQLite and PostgreSQL), lint clean.
+- 222 automated unit/integration tests pass on `main` (SQLite and PostgreSQL CI), `ruff` clean, `normal.pcap` raises 0 false alarms.
 - All 9 attacks detected from real nmap/hping3/hydra/arpspoof/curl/dig traffic (`tests/pcaps/real/`).
 - Decoder matches Wireshark on 100% of 2,502 real packets (O2).
+- Prevention, API, and DB hardening complete: bounded `RiskTracker`, `NETGUARD` chain + MAC blocks, normalized unblock keys, `test_db.py`, and engineering documentation (`AGENTS.md`, `PRD.md`, `DESIGN.md`, `SKILLS.md`, `prevention-and-api.md`).
 - Still to do by the team: build `netguard.pkt` (Hashir), first live run with `sudo` on the demo
-  laptop, `run_test_matrix.py` full results (Umair), report and slides.
+  laptop, `run_test_matrix.py` full results (Umair), final report compilation and slides.
