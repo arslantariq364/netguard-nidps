@@ -14,13 +14,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
+import io
+import json
 import math
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from ..db.repo import ip_matches
@@ -49,6 +52,55 @@ def _same_origin(origin: str | None, host_header: str) -> bool:
     if not sep or scheme.lower() not in ("http", "https"):
         return False
     return rest.rstrip("/").lower() == host_header.lower()
+
+
+_EXPORT_COLS = (
+    "ts", "rule_id", "attack", "layer", "severity",
+    "src_ip", "src_mac", "dst_ip", "risk_score", "action",
+    "block_key", "cisco_acl", "evidence",
+)
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: Any) -> str:
+    """Neutralize OWASP CSV formula injection on attacker-controlled strings."""
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return str(value)
+
+
+def _query_alerts(
+    ng: NetGuard,
+    *,
+    since: float | None,
+    until: float | None,
+    attack: str | None,
+    ip: str | None,
+    severity: str | None,
+    rule_id: str | None,
+    limit: int,
+) -> list[dict[str, Any]]:
+    if ng.db is not None:
+        return ng.db.query_alerts(
+            since=since, until=until, attack=attack, ip=ip,
+            severity=severity, rule_id=rule_id, limit=limit,
+        )
+    rows = list(ng.recent_alerts)
+    if since is not None:
+        rows = [r for r in rows if r["ts"] >= since]
+    if until is not None:
+        rows = [r for r in rows if r["ts"] <= until]
+    if attack:
+        rows = [r for r in rows if attack.lower() in r["attack"].lower()]
+    if ip:
+        rows = [r for r in rows if ip_matches(ip, r["src_ip"], r["dst_ip"])]
+    if severity:
+        rows = [r for r in rows if r["severity"] == severity.upper()]
+    if rule_id:
+        rows = [r for r in rows if r["rule_id"] == rule_id]
+    return rows[:limit]
 
 
 def create_app(ng: NetGuard) -> FastAPI:
@@ -124,23 +176,45 @@ def create_app(ng: NetGuard) -> FastAPI:
         rule_id: str | None = None,
         limit: int = Query(200, ge=1, le=5000),
     ):
-        if ng.db is not None:
-            return ng.db.query_alerts(since=since, until=until, attack=attack, ip=ip,
-                                      severity=severity, rule_id=rule_id, limit=limit)
-        rows = list(ng.recent_alerts)
-        if since is not None:
-            rows = [r for r in rows if r["ts"] >= since]
-        if until is not None:
-            rows = [r for r in rows if r["ts"] <= until]
-        if attack:
-            rows = [r for r in rows if attack.lower() in r["attack"].lower()]
-        if ip:
-            rows = [r for r in rows if ip_matches(ip, r["src_ip"], r["dst_ip"])]
-        if severity:
-            rows = [r for r in rows if r["severity"] == severity.upper()]
-        if rule_id:
-            rows = [r for r in rows if r["rule_id"] == rule_id]
-        return rows[:limit]
+        return _query_alerts(
+            ng, since=since, until=until, attack=attack, ip=ip,
+            severity=severity, rule_id=rule_id, limit=limit,
+        )
+
+    @app.get("/api/alerts/export")
+    def alerts_export(
+        format: str = Query("csv", description="csv or json"),
+        since: float | None = Query(None, description="epoch seconds"),
+        until: float | None = None,
+        attack: str | None = Query(None, description="substring, e.g. 'scan'"),
+        ip: str | None = Query(None, description="IP, or a subnet like 198.51.100.0/24 (PostgreSQL)"),
+        severity: str | None = None,
+        rule_id: str | None = None,
+        limit: int = Query(1000, ge=1, le=5000),
+    ):
+        fmt = format.lower()
+        if fmt not in ("csv", "json"):
+            raise HTTPException(400, "format must be 'csv' or 'json'")
+        rows = _query_alerts(
+            ng, since=since, until=until, attack=attack, ip=ip,
+            severity=severity, rule_id=rule_id, limit=limit,
+        )
+        if fmt == "json":
+            return Response(
+                content=json.dumps(rows, indent=2, default=str),
+                media_type="application/json",
+                headers={"Content-Disposition": 'attachment; filename="netguard-alerts.json"'},
+            )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(_EXPORT_COLS)
+        for row in rows:
+            writer.writerow([_csv_safe(row.get(col)) for col in _EXPORT_COLS])
+        return PlainTextResponse(
+            buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="netguard-alerts.csv"'},
+        )
 
     @app.get("/api/alerts/summary")
     def alert_summary(since: float | None = None):
