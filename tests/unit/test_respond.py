@@ -239,3 +239,44 @@ def test_risk_monotonic_timestamp_and_deterministic_top():
     r2.add("ip:1.1.1.1", 20, now=10.0)
     r2.add("ip:1.1.1.1", 20, now=11.0)
     assert [row["key"] for row in r2.top(now=12.0)] == ["ip:1.1.1.1", "ip:2.2.2.2"]
+
+
+def test_repeat_offender_escalation_and_full_reset(cfg):
+    resp, fw = make(cfg)
+    base_ttl = cfg.block_ttl_seconds
+
+    d1 = resp.handle(alert(ts=10.0, sev=Severity.CRITICAL))
+    assert d1.block is not None and (d1.block.expires_at - d1.block.blocked_at) == base_ttl
+    assert "repeat #" not in d1.alert.action
+
+    fw.unblock("ip:198.51.100.50")
+    resp.risk.reset("ip:198.51.100.50")
+
+    d2 = resp.handle(alert(ts=20.0, sev=Severity.CRITICAL))
+    assert d2.block is not None and (d2.block.expires_at - d2.block.blocked_at) == base_ttl * 2
+    assert "repeat #2" in d2.alert.action
+
+    fw.unblock("ip:198.51.100.50")
+    resp.risk.reset("ip:198.51.100.50")
+
+    d3 = resp.handle(alert(ts=30.0, sev=Severity.CRITICAL))
+    assert d3.block is not None and (d3.block.expires_at - d3.block.blocked_at) == base_ttl * 4
+    assert "repeat #3" in d3.alert.action
+
+    # Full reset clears offense history back to 1x TTL
+    fw.unblock("ip:198.51.100.50")
+    resp.risk.reset()
+    d4 = resp.handle(alert(ts=40.0, sev=Severity.CRITICAL))
+    assert d4.block is not None and (d4.block.expires_at - d4.block.blocked_at) == base_ttl
+
+
+def test_offense_history_is_bounded_and_whitelist_cache_invalidates(cfg):
+    r = RiskTracker(max_keys=3)
+    for i in range(6):
+        r.record_offense(f"ip:198.51.100.{i}")
+    assert len(r._offenses) == 3
+
+    assert cfg.is_whitelisted("203.0.113.99") is False
+    cfg.whitelist.append("203.0.113.0/24")
+    assert cfg.is_whitelisted("203.0.113.99") is True
+    assert cfg.is_whitelisted("not-an-ip") is False
