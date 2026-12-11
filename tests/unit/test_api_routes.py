@@ -123,3 +123,32 @@ def test_rules_traffic_scores_and_block_history_endpoints(cfg) -> None:
         hist = client_db.get("/api/blocks/history?limit=10").json()
         assert len(hist) == 1
         assert hist[0]["block_key"] == "ip:198.51.100.50"
+
+
+def test_alerts_export_csv_json_and_formula_injection_defense(cfg) -> None:
+    ng, client = _client(cfg, db=None)
+    ng.recent_alerts.appendleft(Alert(
+        ts=100.0, rule_id="R8", attack="+Web Attack", layer="L7", severity=Severity.HIGH,
+        src_ip="198.51.100.50", dst_ip="172.16.0.66",
+        evidence='=HYPERLINK("http://evil.example")', block_key="ip:198.51.100.50",
+    ).to_dict())
+    ng.recent_alerts.appendleft(Alert(
+        ts=200.0, rule_id="R2", attack="Port Scan", layer="L4", severity=Severity.MEDIUM,
+        src_ip="198.51.100.77", dst_ip="172.16.0.67", evidence="ports=20", block_key="ip:198.51.100.77",
+    ).to_dict())
+
+    with client:
+        csv_resp = client.get("/api/alerts/export")
+        assert csv_resp.status_code == 200
+        assert 'filename="netguard-alerts.csv"' in csv_resp.headers["content-disposition"]
+        assert "'+Web Attack" in csv_resp.text
+        assert "'=HYPERLINK" in csv_resp.text
+
+        json_resp = client.get("/api/alerts/export?format=json&severity=HIGH")
+        assert json_resp.status_code == 200
+        assert 'filename="netguard-alerts.json"' in json_resp.headers["content-disposition"]
+        exported = json_resp.json()
+        assert len(exported) == 1
+        assert exported[0]["rule_id"] == "R8"
+
+        assert client.get("/api/alerts/export?format=xml").status_code == 400
