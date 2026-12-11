@@ -231,7 +231,20 @@
 
     <div class="grid">
       <div class="panel">
-        <div class="panel-head"><h2>Active blocks <small>auto-expire after 10 min</small></h2></div>
+        <div class="panel-head">
+          <h2>Active blocks <small>auto-expire after 10 min</small></h2>
+          <span id="blocked-suppressed" class="tag" title="Follow-up alerts suppressed while attackers remained blocked">0 suppressed hits</span>
+        </div>
+        <form id="manual-block-form" class="search-form" autocomplete="off">
+          <input id="manual-block-key" name="key" aria-label="IP or MAC to block" placeholder="IP or mac:aa:bb:cc:dd:ee:ff" required>
+          <input id="manual-block-reason" name="reason" aria-label="Block reason" placeholder="Reason (optional)">
+          <select id="manual-block-ttl" name="ttl" aria-label="Block duration">
+            <option value="600">10 min</option>
+            <option value="1800">30 min</option>
+            <option value="3600">1 hour</option>
+          </select>
+          <button type="submit" class="ghost" style="background:var(--crit);color:#fff;border-color:transparent;font-weight:600">Block</button>
+        </form>
         <div class="scroll">
           <table>
             <thead><tr><th>Host</th><th>Reason</th><th>Unblocks in</th><th>Actions</th></tr></thead>
