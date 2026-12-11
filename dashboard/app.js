@@ -557,6 +557,29 @@ function downloadAcl() {
   URL.revokeObjectURL(url);
 }
 
+async function submitManualBlock(ev) {
+  ev.preventDefault();
+  const raw = $("manual-block-key").value.trim();
+  if (!raw) return;
+  let key = raw;
+  if (!raw.startsWith("ip:") && !raw.startsWith("mac:")) {
+    key = raw.includes(":") ? `mac:${raw}` : `ip:${raw}`;
+  }
+  const reason = $("manual-block-reason").value.trim() || "Manual block";
+  const ttl = Number($("manual-block-ttl").value) || 600;
+  try {
+    await api("/api/blocks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, reason, ttl_seconds: ttl }),
+    });
+    $("manual-block-key").value = "";
+    $("manual-block-reason").value = "";
+  } catch (e) {
+    toast(`Block refused: ${e.message}`, "err");
+  }
+}
+
 async function loadBlockHistory() {
   try {
     const rows = await api("/api/blocks/history?limit=100");
@@ -656,6 +679,8 @@ function renderStats(s) {
   const u = s.uptime_s || 0;
   $("uptime").textContent = `up ${Math.floor(u / 3600)}h ${Math.floor((u % 3600) / 60)}m ${u % 60}s`;
   $("st-capture").textContent = `${fmtNum(s.packets)} packets`;
+  const sup = s.hits_from_blocked || 0;
+  $("blocked-suppressed").textContent = `${fmtNum(sup)} suppressed hit${sup === 1 ? "" : "s"}`;
   updateStages({ capturing: s.packets > 0, alertsCount: s.alerts, blockedCount: s.blocked });
 }
 
@@ -796,6 +821,7 @@ if (topo) {
 }
 
 $("search").addEventListener("submit", search);
+$("manual-block-form").addEventListener("submit", submitManualBlock);
 $("copy-acl").onclick = () => copyText($("acl").textContent);
 $("download-acl").onclick = downloadAcl;
 $("refresh-block-history").onclick = loadBlockHistory;
