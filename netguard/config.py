@@ -74,9 +74,26 @@ class Config:
     acl_interface: str = "GigabitEthernet0/1"
     acl_internal: list[str] = field(default_factory=lambda: ["172.16.0.0/24"])
     rules: dict[str, RuleConfig] = field(default_factory=dict)
+    _wl_snapshot: tuple[str, ...] = field(default=(), init=False, repr=False, compare=False)
+    _wl_nets: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = field(
+        default=(), init=False, repr=False, compare=False,
+    )
 
     def rule(self, rule_id: str) -> RuleConfig:
         return self.rules.get(rule_id, RuleConfig())
+
+    def _compiled_whitelist(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        snap = tuple(self.whitelist)
+        if snap != self._wl_snapshot:
+            nets = []
+            for entry in snap:
+                try:
+                    nets.append(ipaddress.ip_network(entry, strict=False))
+                except ValueError:
+                    continue
+            self._wl_nets = tuple(nets)
+            self._wl_snapshot = snap
+        return self._wl_nets
 
     def is_whitelisted(self, ip: str | None) -> bool:
         if not ip:
@@ -85,13 +102,7 @@ class Config:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return False
-        for entry in self.whitelist:
-            try:
-                if addr in ipaddress.ip_network(entry, strict=False):
-                    return True
-            except ValueError:
-                continue
-        return False
+        return any(addr in net for net in self._compiled_whitelist())
 
 
 _RULE_KEYS = {"enabled", "severity", "cooldown_s"}

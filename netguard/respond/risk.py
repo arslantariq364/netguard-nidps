@@ -9,6 +9,7 @@ user blocked, while a real attacker crosses the block line within seconds.
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 
 
@@ -27,6 +28,7 @@ class RiskTracker:
         self.decay = decay_per_minute / 60.0
         self.max_keys = max(1, max_keys)
         self._scores: dict[str, Score] = {}
+        self._offenses: OrderedDict[str, int] = OrderedDict()
         self._lock = threading.Lock()
 
     def _decayed(self, s: Score, now: float) -> float:
@@ -73,9 +75,23 @@ class RiskTracker:
         rows.sort(key=lambda r: (-r["score"], -r["alerts"], r["key"]))
         return rows[:n]
 
+    def offense_count(self, key: str) -> int:
+        with self._lock:
+            return self._offenses.get(key, 0)
+
+    def record_offense(self, key: str) -> int:
+        with self._lock:
+            count = self._offenses.get(key, 0) + 1
+            self._offenses[key] = count
+            self._offenses.move_to_end(key)
+            if len(self._offenses) > self.max_keys:
+                self._offenses.popitem(last=False)
+            return count
+
     def reset(self, key: str | None = None) -> None:
         with self._lock:
             if key is None:
                 self._scores.clear()
+                self._offenses.clear()
             else:
                 self._scores.pop(key, None)

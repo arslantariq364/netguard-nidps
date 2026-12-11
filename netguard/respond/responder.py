@@ -53,12 +53,16 @@ class Responder:
             if self._whitelisted(key):
                 alert.action = "ALERT (whitelisted, not blocked)"
                 return decision
-            reason = f"{alert.attack} from {alert.src_ip or key} (risk {alert.risk_score})"
-            rec = self.firewall.block(key, reason, alert.ts, self.cfg.block_ttl_seconds, alert.id)
+            offenses = self.risk.offense_count(key) + 1
+            ttl = self.cfg.block_ttl_seconds * min(4, 2 ** (offenses - 1))
+            suffix = f", repeat #{offenses}" if offenses > 1 else ""
+            reason = f"{alert.attack} from {alert.src_ip or key} (risk {alert.risk_score}{suffix})"
+            rec = self.firewall.block(key, reason, alert.ts, ttl, alert.id)
             if rec is not None:
+                self.risk.record_offense(key)
                 decision.block = rec
-                minutes = max(1, round(self.cfg.block_ttl_seconds / 60))
-                alert.action = f"BLOCKED (auto-unblock in {minutes} min)"
+                minutes = max(1, round(ttl / 60))
+                alert.action = f"BLOCKED (auto-unblock in {minutes} min{suffix})"
                 kind, value = split_key(key)
                 if kind == "ip" and self.acl.is_external(value):
                     alert.cisco_acl = self.acl.deny_line(value)
