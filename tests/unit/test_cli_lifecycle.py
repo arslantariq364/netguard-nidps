@@ -26,6 +26,9 @@ def test_sigterm_triggers_cleanup_and_restores_handler() -> None:
 def test_cmd_run_teardown_and_closes_db_on_sigterm(monkeypatch, cfg, tmp_path) -> None:
     db_file = tmp_path / "run.db"
     cfg.db_url = f"sqlite:///{db_file}"
+    # Local mode otherwise replaces the URL with ./netguard.db, making this test
+    # depend on rows left by earlier runs instead of its isolated tmp database.
+    monkeypatch.setenv("NETGUARD_DB_URL", cfg.db_url)
     cfg.interfaces = []
 
     torn_down: list[bool] = []

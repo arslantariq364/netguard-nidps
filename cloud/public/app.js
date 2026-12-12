@@ -107,17 +107,26 @@ let knownRun = null;     // id of the newest launch this page has already shown
 let lastRun = null;      // the launch in the replay panel
 let sending = false;     // a launch from this page is on its way; do not replay it twice
 
-async function api(path, body) {
+async function api(path, body, extraHeaders = {}) {
   let res;
   try {
     res = await fetch(path, body === undefined ? { cache: "no-store" } : {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      method: "POST", headers: { "Content-Type": "application/json", ...extraHeaders },
+      body: JSON.stringify(body) });
   } catch {
     throw new Error("Can't reach the server. Check your connection and try again.");
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `The server answered ${res.status}. Try again in a moment.`);
   return data;
+}
+
+// Destructive actions need the deployment admin token. It is asked for each time and
+// never stored in the page, local storage, or a cookie; public launches need no token.
+async function adminApi(path, body) {
+  const token = prompt("Lab admin token (reset/unblock only):");
+  if (!token) throw new Error("Admin action cancelled.");
+  return api(path, body, { "X-NetGuard-Admin-Token": token });
 }
 
 const randomIp = () => `203.0.113.${2 + Math.floor(Math.random() * 253)}`;
@@ -562,12 +571,13 @@ document.addEventListener("click", async (e) => {
   const key = e.target.dataset && e.target.dataset.unblock;
   if (!key) return;
   e.target.disabled = true;
-  try { await api("/api/unblock", { key }); toast(`${who(key)} unblocked.`); } catch (err) { toast(err.message); }
+  try { await adminApi("/api/unblock", { key }); toast(`${who(key)} unblocked.`); } catch (err) { toast(err.message); }
   refresh(); refreshAnalysis();
 });
 $("reset").addEventListener("click", async () => {
   if (!confirm("Empty the lab? This deletes every alert, block, score and launch.")) return;
-  try { await api("/api/reset", {}); toast("Lab emptied."); } catch (err) { toast(err.message); }
+  try { await adminApi("/api/reset", {}); toast("Lab emptied."); }
+  catch (err) { toast(err.message); return; }
   knownRun = ""; $("result").hidden = true; $("rp-empty").hidden = false;
   if (topo) topo.onReset();
   refresh(); refreshAnalysis();
@@ -714,8 +724,8 @@ function renderCommands() {
   ];
   const read = [
     ["Health check", get("/api/health")], ["Live state", get("/api/state")], ["Analysis", get("/api/analysis")],
-    ["Unblock an address", `curl -s -X POST ${location.origin}/api/unblock -H 'Content-Type: application/json' -d '{"key":"ip:203.0.113.10"}'`],
-    ["Empty the lab", `curl -s -X POST ${location.origin}/api/reset -H 'Content-Type: application/json' -d '{}'`],
+    ["Unblock an address (admin)", `curl -s -X POST ${location.origin}/api/unblock -H 'Content-Type: application/json' -H "X-NetGuard-Admin-Token: $NETGUARD_LAB_ADMIN_TOKEN" -d '{"key":"ip:203.0.113.10"}'`],
+    ["Empty the lab (admin)", `curl -s -X POST ${location.origin}/api/reset -H 'Content-Type: application/json' -H "X-NetGuard-Admin-Token: $NETGUARD_LAB_ADMIN_TOKEN" -d '{}'`],
   ];
   $("cmds").innerHTML = `<h3>One command per attack</h3>${attacks.map(row).join("")}<h3>Change the numbers</h3>${tuned.map(row).join("")}
     <h3>Read the results and control the lab</h3>${read.map(row).join("")}
@@ -747,7 +757,7 @@ document.addEventListener("click", async (e) => {
   if (topo) {
     topo.mount({
       onUnblock: async (key) => {
-        try { await api("/api/unblock", { key }); toast(`${who(key)} unblocked.`); } catch (err) { toast(err.message); }
+        try { await adminApi("/api/unblock", { key }); toast(`${who(key)} unblocked.`); } catch (err) { toast(err.message); }
         refresh(); refreshAnalysis();
       },
     });

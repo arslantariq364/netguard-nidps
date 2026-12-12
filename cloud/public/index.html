@@ -37,7 +37,7 @@
     <div class="head"><h1>Launch an <em>attack</em></h1>
       <p>Pick an attack and a dummy source address. Nothing is recorded in advance and no packet leaves this page.</p></div>
     <div class="launch">
-      <div id="attacks" class="attacks" role="group" aria-label="Attack type"></div>
+      <div id="attacks" class="attacks" role="group" aria-label="Attack type"><p class="empty" role="status">Loading…</p></div>
       <form id="form" class="form" autocomplete="off">
         <p id="what" class="what"></p>
         <p id="rule" class="rule"></p>
@@ -55,14 +55,15 @@
       </form>
     </div>
     <div class="panel mt"><h2>Test from a terminal <small>paste a command; the launch plays on the Live detection tab within 2 seconds</small></h2>
-      <div id="cmds" class="cmds"></div></div>
-    <div class="panel mt"><h2>Recent launches <small>click one to replay it</small></h2><div id="runs"></div></div>
+      <div id="cmds" class="cmds"><p class="empty" role="status">Loading…</p></div></div>
+    <div class="panel mt"><h2>Recent launches <small>click one to replay it</small></h2><div id="runs"><p class="empty" role="status">Loading…</p></div></div>
   </section>
 
   <!-- ============ Live detection ============ -->
   <section id="tab-live" class="tab" role="tabpanel" aria-labelledby="t-live" hidden>
     <div class="head"><h1>Live <em>detection</em></h1>
-      <p>Each launch plays here: packets are captured, separated by protocol, checked by the rules, scored and blocked.</p></div>
+      <p><span class="tag alert">Simulated generated packets — no live capture</span></p>
+      <p>Each launch plays here: generated packets are separated by protocol, checked by the rules, scored and lab-blocked. No network card is sniffed and no packet leaves this page.</p></div>
     <div id="replay" class="replay">
       <div class="replay-head">
         <div><b id="rp-title" tabindex="-1">Waiting for a launch</b><span id="rp-sub" class="mono"></span></div>
@@ -92,15 +93,15 @@
           </div>
         </div>
         <div id="topo-stage" class="topo-stage">
-          <svg id="topo-svg" viewBox="0 0 1120 420" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live Host-as-Router network topology"></svg>
+          <svg id="topo-svg" viewBox="0 0 1120 420" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Simulated Host-as-Router network topology"></svg>
           <canvas id="topo-canvas" aria-hidden="true"></canvas>
-          <div id="rp-empty" class="rp-empty">Launch an attack to watch live packets travel across the Host Router.<br><button class="secondary" data-goto="launch" type="button">Go to Launch</button></div>
+          <div id="rp-empty" class="rp-empty">Launch an attack to watch simulated generated packets travel across the Host Router.<br><button class="secondary" data-goto="launch" type="button">Go to Launch</button></div>
         </div>
         <p id="rp-live" class="sr-only" aria-live="polite"></p>
         <div id="topo-inspector" hidden class="topo-inspector"></div>
         <div class="topo-trace-wrap">
           <div class="topo-trace-head">
-            <span>Live packet path</span>
+            <span>Generated packet path</span>
             <span style="font-weight:400;text-transform:none;letter-spacing:0">Click any PC, Server, or Host Router to inspect</span>
           </div>
           <div id="topo-trace" class="topo-trace">
@@ -116,12 +117,12 @@
       </div>
       <div id="result" class="result" aria-live="polite" hidden></div>
     </div>
-    <div id="tiles" class="tiles mt"></div>
+    <div id="tiles" class="tiles mt"><p class="empty" role="status">Loading…</p></div>
     <div class="grid">
-      <div class="panel wide"><h2>Traffic <small>packets per second, last 5 minutes</small></h2><div id="traffic"></div></div>
-      <div class="panel"><h2>Risk scores now <small>alert at 35, block at 70</small></h2><div id="scores"></div></div>
-      <div class="panel"><h2>Blocked now</h2><div id="blocks-mini"></div></div>
-      <div class="panel wide"><h2>Latest alerts</h2><div id="alerts"></div></div>
+      <div class="panel wide"><h2>Traffic <small>packets per second, last 5 minutes</small></h2><div id="traffic"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Risk scores now <small>alert at 35, block at 70</small></h2><div id="scores"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Blocked now</h2><div id="blocks-mini"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel wide"><h2>Latest alerts</h2><div id="alerts"><p class="empty" role="status">Loading…</p></div></div>
     </div>
   </section>
 
@@ -129,16 +130,16 @@
   <section id="tab-analysis" class="tab" role="tabpanel" aria-labelledby="t-analysis" hidden>
     <div class="head"><h1>Analysis <em>of the data</em></h1>
       <p>Computed from every launch, alert and block stored in the database.</p></div>
-    <div id="an-tiles" class="tiles"></div>
+    <div id="an-tiles" class="tiles"><p class="empty" role="status">Loading…</p></div>
     <div class="grid">
-      <div class="panel wide"><h2>Where to work more <small>findings from the stored launches</small></h2><div id="an-advice"></div></div>
-      <div class="panel wide"><h2>Result per attack type <small>one bar per attack, split by what happened to each launch</small></h2><div id="an-attacks"></div></div>
-      <div class="panel"><h2>Time to detect and block <small>average seconds, target under 2 s</small></h2><div id="an-times"></div></div>
-      <div class="panel"><h2>Alerts by type and layer</h2><div id="an-types"></div></div>
-      <div class="panel wide"><h2>Ports under attack <small>packets sent to each target port</small></h2><div id="an-ports"></div></div>
-      <div class="panel"><h2>Targets</h2><div id="an-targets"></div></div>
-      <div class="panel"><h2>Alerts by severity</h2><div id="an-sev"></div></div>
-      <div class="panel wide"><h2>Alerts per minute <small>last hour</small></h2><div id="an-minutes"></div></div>
+      <div class="panel wide"><h2>Where to work more <small>findings from the stored launches</small></h2><div id="an-advice"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel wide"><h2>Result per attack type <small>one bar per attack, split by what happened to each launch</small></h2><div id="an-attacks"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Time to detect and block <small>average seconds, target under 2 s</small></h2><div id="an-times"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Alerts by type and layer</h2><div id="an-types"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel wide"><h2>Ports under attack <small>packets sent to each target port</small></h2><div id="an-ports"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Targets</h2><div id="an-targets"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Alerts by severity</h2><div id="an-sev"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel wide"><h2>Alerts per minute <small>last hour</small></h2><div id="an-minutes"><p class="empty" role="status">Loading…</p></div></div>
     </div>
   </section>
 
@@ -147,10 +148,10 @@
     <div class="head"><h1>Blocked <em>addresses</em></h1>
       <p>Who is blocked now, every attacker NetGuard has seen, and the router configuration that enforces it.</p></div>
     <div class="grid">
-      <div class="panel wide"><h2>Blocked now <small>each block ends by itself after 10 minutes</small></h2><div id="blocks"></div></div>
-      <div class="panel wide"><h2>Attacker profiles <small>every address that raised an alert</small></h2><div id="attackers"></div></div>
-      <div class="panel"><h2>Block history</h2><div id="history"></div></div>
-      <div class="panel"><h2>Cisco ACL <small>ready to paste into router R2</small></h2><pre id="acl"></pre></div>
+      <div class="panel wide"><h2>Blocked now <small>each block ends by itself after 10 minutes</small></h2><div id="blocks"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel wide"><h2>Attacker profiles <small>every address that raised an alert</small></h2><div id="attackers"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Block history</h2><div id="history"><p class="empty" role="status">Loading…</p></div></div>
+      <div class="panel"><h2>Cisco ACL <small>ready to paste into router R2</small></h2><pre id="acl">Loading…</pre></div>
     </div>
   </section>
 
@@ -165,7 +166,7 @@
       <li><span class="n">4</span><h2>Score</h2><p>Each alert adds risk points: LOW 10, MEDIUM 25, HIGH 40, CRITICAL 70. The score falls 5 a minute.</p></li>
       <li><span class="n">5</span><h2>Respond</h2><p>At 70 the attacker is blocked for 10 minutes: an iptables rule, plus a Cisco ACL line for the router.</p></li>
     </ol>
-    <div class="panel mt"><h2>The rules and their limits <small>read from config.yaml</small></h2><div id="rules"></div></div>
+    <div class="panel mt"><h2>The rules and their limits <small>read from config.yaml</small></h2><div id="rules"><p class="empty" role="status">Loading…</p></div></div>
   </section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

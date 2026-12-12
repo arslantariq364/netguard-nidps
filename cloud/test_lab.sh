@@ -18,7 +18,12 @@ launch() {  # launch <label> <json body> <expected outcome>
 
 failed=0
 curl -sf "$URL/api/health" >/dev/null || { echo "cannot reach $URL"; exit 1; }
-if [ "${RESET:-0}" = 1 ]; then curl -s -X POST "$URL/api/reset" -H 'Content-Type: application/json' -d '{}' >/dev/null; echo "lab emptied"; fi
+if [ "${RESET:-0}" = 1 ]; then
+  : "${NETGUARD_LAB_ADMIN_TOKEN:?set NETGUARD_LAB_ADMIN_TOKEN to reset the lab}"
+  curl -sf -X POST "$URL/api/reset" -H 'Content-Type: application/json' \
+    -H "X-NetGuard-Admin-Token: $NETGUARD_LAB_ADMIN_TOKEN" -d '{}' >/dev/null
+  echo "lab emptied"
+fi
 n=$((RANDOM % 150 + 50))   # a fresh attacker range each run, so earlier blocks do not interfere
 ip() { echo "203.0.113.$((n + $1))"; }
 

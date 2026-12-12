@@ -92,9 +92,11 @@ curl -s -X POST $URL/api/attack -H 'Content-Type: application/json' \
 curl -s $URL/api/state    | python3 -m json.tool | head -60
 curl -s $URL/api/analysis | python3 -m json.tool | head -60
 
-# unblock one address, or empty the lab
-curl -s -X POST $URL/api/unblock -H 'Content-Type: application/json' -d '{"key":"ip:203.0.113.9"}'
-curl -s -X POST $URL/api/reset   -H 'Content-Type: application/json' -d '{}'
+# admin only: unblock one address, or empty the lab (token from your environment)
+curl -s -X POST $URL/api/unblock -H 'Content-Type: application/json' \
+  -H "X-NetGuard-Admin-Token: $NETGUARD_LAB_ADMIN_TOKEN" -d '{"key":"ip:203.0.113.9"}'
+curl -s -X POST $URL/api/reset -H 'Content-Type: application/json' \
+  -H "X-NetGuard-Admin-Token: $NETGUARD_LAB_ADMIN_TOKEN" -d '{}'
 ```
 
 One script runs 16 launches (attacks, under-the-limit cases and normal traffic) and checks
@@ -102,7 +104,7 @@ that each one gets the expected outcome:
 
 ```bash
 ./test_lab.sh            # the deployed lab
-RESET=1 ./test_lab.sh    # empty the lab first
+RESET=1 ./test_lab.sh    # empty the lab first (needs NETGUARD_LAB_ADMIN_TOKEN)
 ```
 
 The launch answer contains `outcome` (`clean`, `logged`, `alert`, `blocked` or `dropped`),
@@ -118,8 +120,8 @@ iptables rule and ACL line when it blocked), and the packet counts.
 | `GET /api/analysis` | per attack type, port, target and attacker, plus the findings |
 | `GET /api/run/{id}` | one stored launch with its timeline, for replay |
 | `GET /api/catalog` | attack types and rule limits from `config.yaml` |
-| `POST /api/unblock` | `{"key": "ip:1.2.3.4"}` removes a block and clears that score |
-| `POST /api/reset` | empties the lab tables |
+| `POST /api/unblock` | admin token required; `{"key": "ip:1.2.3.4"}` removes a block and clears that score |
+| `POST /api/reset` | admin token required; empties the lab tables |
 | `GET /api/health` | database check |
 
 ## Database
@@ -172,8 +174,9 @@ cd cloud
 
 Vercel uploads only this folder, so `deploy.sh` first copies the NetGuard modules the lab runs
 (`models`, `config`, `detect/`, parts of `respond/`) and `config.yaml` into it. Those copies are
-ignored by git and never edited here. The project needs one environment variable,
-`DATABASE_URL`. To set up a new database, run `schema.sql` on it once.
+ignored by git and never edited here. The project needs `DATABASE_URL`, plus `NETGUARD_LAB_ADMIN_TOKEN`
+if reset/unblock should be enabled (set it only in Vercel/local environment, never in git;
+when unset those destructive actions fail closed, while reads and simulated launches stay public). To set up a new database, run `schema.sql` on it once.
 
 Deploy with this script, not by pushing: a build started by Vercel from a GitHub push runs at
 the repository root, finds no app there, and fails. The live site is not affected by that.
@@ -182,6 +185,8 @@ the repository root, finds no app there, and fails. The live site is not affecte
 
 - Capture is simulated. Timing figures (time to detect, time to block) are measured on the
   simulated packet timestamps, not on a real network.
-- The page has no login. Anyone with the link can launch attacks or reset the lab. It can only
-  write to the `lab` tables.
+- Reads and simulated launches have no login, so anyone with the link can launch generated
+  scenarios (rate-capped, `lab` tables only). Reset and unblock require the
+  `X-NetGuard-Admin-Token` header matching `NETGUARD_LAB_ADMIN_TOKEN`; the page prompts for it
+  each time and does not store it.
 - A launch is capped at 6,000 packets and the lab at 40 launches a minute.

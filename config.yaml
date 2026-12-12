@@ -17,9 +17,9 @@ capture:
   payload_bytes: 1024       # bytes of payload kept per packet (web/FTP/DNS rules only need the start)
 
 database:
-  # PostgreSQL (started by lab/docker-compose.yml). Override with env NETGUARD_DB_URL,
-  # e.g. NETGUARD_DB_URL=sqlite:///netguard.db for a zero-setup run.
-  url: postgresql+psycopg://netguard:netguard@127.0.0.1:5432/netguard
+  # Safe zero-setup default; no credential is committed here. To use the lab PostgreSQL,
+  # set NETGUARD_DB_URL in the local environment (see README) instead of editing a secret in.
+  url: sqlite:///netguard.db
 
 api:
   host: 127.0.0.1           # never expose: the process runs as root and can unblock hosts

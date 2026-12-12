@@ -30,7 +30,7 @@ more the attacker is blocked for 10 minutes (whitelisted servers and gateways ne
   ng-office)     + queue                windows        │
                                                        ▼
  Browser ◄── WebSocket / REST ── FastAPI + uvicorn ◄── DB writer thread ──► PostgreSQL (SQLite fallback)
- dashboard/ (HTML, Tailwind, Chart.js)
+ dashboard/ (HTML, custom CSS, Chart.js)
 ```
 
 One Python process, run with `sudo` (capture and iptables need root):
@@ -122,7 +122,9 @@ cd lab
 ```
 
 Terminal-only mode for checkpoint C2: `sudo .venv/bin/python -m netguard run --no-api`.
-Without the dashboard's database: `sudo NETGUARD_DB_URL=sqlite:///netguard.db .venv/bin/python -m netguard run`.
+`config.yaml` defaults to SQLite and contains no database credential. To use the lab
+PostgreSQL instead, set `NETGUARD_DB_URL` in your local environment to its SQLAlchemy URL
+(do not commit that value); unset, NetGuard uses `netguard.db`.
 
 | Container | IP | Role |
 | --- | --- | --- |
@@ -145,8 +147,10 @@ Without the dashboard's database: `sudo NETGUARD_DB_URL=sqlite:///netguard.db .v
 | Decoder vs Wireshark (O2) | `python tools/compare_wireshark.py tests/pcaps/real/real_portscan.pcap` | needs `tshark` |
 | Live test matrix (O3–O6) | `python lab/run_test_matrix.py` (10 runs per attack + 15 min normal) | demo laptop |
 
-`run_test_matrix.py` writes `results/test_matrix_*.csv` and a Markdown summary with detection
-rate, detection latency, alert-to-block time and false alarms, ready for the report.
+Verified replay, local-dashboard and simulated-Vercel evidence (and what was **not** measured)
+is in [results/verified-results.md](results/verified-results.md). `run_test_matrix.py` will write
+`results/test_matrix_*.csv` and a Markdown summary when the live matrix is run on the demo laptop;
+those live detection-rate and latency figures do not exist yet.
 The dashboard shows the alert-to-screen latency (O5) on the Alerts card and in the browser console.
 
 ## Repository layout and owners
@@ -159,7 +163,7 @@ The dashboard shows the alert-to-screen latency (O5) on the Alerts card and in t
 | `netguard/respond/` | risk score, iptables firewall, Cisco ACL generator | Hamza / Arslan |
 | `netguard/api/` | FastAPI routes, WebSocket hub | Hamza / Ahmad |
 | `netguard/db/` | tables (PostgreSQL INET/JSONB), queries, writer thread | Ahmad / Hamza |
-| `dashboard/` | single-page dashboard (vendored Tailwind + Chart.js, works offline) | Ahmad / Hashir |
+| `dashboard/` | single-page dashboard (custom CSS + vendored Chart.js, works offline) | Ahmad / Hashir |
 | `packet-tracer/` | device configs + build guide for `netguard.pkt` | Hashir / Ahmad |
 | `lab/` | Docker lab, attack scripts, host setup, test matrix | Umair / Arslan |
 | `tests/` | unit tests, pcaps (synthetic + real-tool) | Umair + each owner |

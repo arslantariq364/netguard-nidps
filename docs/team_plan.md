@@ -18,11 +18,17 @@ script) is the shared doc: https://claude.ai/artifact/XQ9moYLJ1nSYQpeHfswrz7
 | Edge ACL regeneration | append deny rule | `no ip access-list extended NETGUARD-BLOCK` + internal hosts as comments | prevents denies landing below `permit ip any any` |
 | Local API security | bind `127.0.0.1` only | `Host` allow-list + `X-NetGuard: 1` header + `Origin` check | prevents cross-site requests and DNS rebinding |
 
-## Status (2026-12-10)
+## Status (2026-12-12)
 
-- 222 automated unit/integration tests pass on `main` (SQLite and PostgreSQL CI), `ruff` clean, `normal.pcap` raises 0 false alarms.
+- 262 automated unit/integration tests passed locally on 2026-12-12 (SQLite; PostgreSQL is a
+  separate CI job), `ruff` clean including `cloud/`, `normal.pcap` raises 0 alerts. Evidence and
+  limits: `../results/verified-results.md`.
 - All 9 attacks detected from real nmap/hping3/hydra/arpspoof/curl/dig traffic (`tests/pcaps/real/`).
 - Decoder matches Wireshark on 100% of 2,502 real packets (O2).
 - Prevention, API, and DB hardening complete: bounded `RiskTracker`, `NETGUARD` chain + MAC blocks, normalized unblock keys, `test_db.py`, and engineering documentation (`AGENTS.md`, `PRD.md`, `DESIGN.md`, `SKILLS.md`, `prevention-and-api.md`).
+- `results/verified-results.md` now records verified replay, local-dashboard and simulated
+  Vercel evidence only; it is not a live test matrix.
 - Still to do by the team: build `netguard.pkt` (Hashir), first live run with `sudo` on the demo
-  laptop, `run_test_matrix.py` full results (Umair), final report compilation and slides.
+  laptop, `run_test_matrix.py` full live results (Umair), final report compilation and slides.
+  Set `NETGUARD_LAB_ADMIN_TOKEN` in Vercel before redeploying the cloud lab if reset/unblock
+  should be usable; without it they are disabled.

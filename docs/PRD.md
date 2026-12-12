@@ -2,7 +2,7 @@
 
 - **Product:** NetGuard (`netguard` v1.0.0) — Real-Time Network Intrusion Detection & Prevention System
 - **Organization:** FAST-NUCES Peshawar · CS-2006 Computer Networks Lab · Group 7
-- **Status:** Core local IDPS, live Host-as-Router topology, interactive launcher, and Vercel Cloud Attack Lab implemented & verified (`207/207` automated tests passing); live Ubuntu matrix, `netguard.pkt`, and final report pending.
+- **Status:** Core local IDPS, live Host-as-Router topology, interactive launcher, and Vercel Cloud Attack Lab implemented; automated tests and replay/simulated evidence verified on 2026-12-12 (see `../results/verified-results.md`); live Ubuntu matrix, `netguard.pkt`, and final report pending.
 
 ---
 
@@ -34,7 +34,7 @@ Small networks (university labs, small offices, home networks) rarely run dedica
 | --- | --- | --- | --- |
 | **O1** | Multi-subnet campus network in Cisco Packet Tracer (VLSM, VLANs, OSPF, DHCP, NAT) | End-to-end reachability; `ping` / `show ip route` verified | Configs & guide ready (`packet-tracer/`); `.pkt` binary pending (Hashir) |
 | **O2** | Capture & decode L2–L7 packets using Python + Scapy | Decoded fields match `tshark`/Wireshark | Verified 100% match across real packets (`tools/compare_wireshark.py`); unit tests pass |
-| **O3** | Detect ≥ 5 attack types (7+ stretch) with threshold & signature rules | Detection rate **≥ 90%** across planned runs | **9/9 rules** pass all 20 synthetic + real-tool pcaps + hardening tests (`207` total tests) |
+| **O3** | Detect ≥ 5 attack types (7+ stretch) with threshold & signature rules | Detection rate **≥ 90%** across planned runs | **9/9 rules** pass all 20 synthetic + real-tool pcaps + hardening tests |
 | **O4** | Auto-block attackers on Linux host & generate matching Cisco ACL | Traffic stops **< 2 s** from first alert; `R2` ACL drops attacker | Verified `< 2 s` in pcap pipeline & dry-run (`0.002–1.001 s` for scans/floods); live `sudo` Ubuntu run pending |
 | **O5** | Live traffic, alerts, and blocked hosts on web dashboard | Alert reaches dashboard **< 1 s** | Verified over live `uvicorn` + `/ws`; dashboard displays live ms latency |
 | **O6** | Low false alarms during normal operation | **≤ 5%** false alerts over 15 min normal traffic | `0` alerts on `tests/pcaps/normal.pcap` (`5,133` packets); live 15-min Ubuntu run pending |
@@ -87,7 +87,7 @@ Small networks (university labs, small offices, home networks) rarely run dedica
 - **NFR-2 Monotonic Tick Scheduling:** Ticker and 250 ms flow flushes must schedule via `time.monotonic()` so NTP adjustments or laptop suspend/resume cannot stall auto-unblock timers.
 - **NFR-3 Root API Security:** Because `netguard run` executes as `root`, API must bind to `127.0.0.1`, reject non-local `Host` headers (anti-DNS-rebinding), require `X-NetGuard: 1` + same-origin on `POST` routes, and validate `Origin` on `/ws`.
 - **NFR-4 XSS Safety:** Dashboard must render all attacker-controlled fields (`evidence`, URLs, DNS names) via `textContent` / Canvas APIs, never `innerHTML`.
-- **NFR-5 Portability & Consistency:** All 207 tests, `ruff`, `shellcheck`, `netguard serve`, and `--serve` pcap replay must run on macOS, Windows, and Linux without `root` or Docker, and automated tests must verify IP/bridge/rule consistency across `config.yaml`, `lab/`, and `tests/`.
+- **NFR-5 Portability & Consistency:** The full test suite, `ruff`, `shellcheck`, `netguard serve`, and `--serve` pcap replay must run on macOS, Windows, and Linux without `root` or Docker, and automated tests must verify IP/bridge/rule consistency across `config.yaml`, `lab/`, and `tests/`.
 
 ---
 

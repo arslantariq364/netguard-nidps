@@ -12,7 +12,7 @@ comment instead: they are stopped by iptables in the lab, and by the switch/R1 i
 from __future__ import annotations
 
 import ipaddress
-from datetime import datetime
+from datetime import UTC, datetime
 
 
 class AclGenerator:
@@ -36,7 +36,7 @@ class AclGenerator:
 
     def full_config(self, entries: list[tuple[str, str]], now: float | None = None) -> str:
         """entries: (ip, reason) for every blocked IP. Returns text ready to paste into R2."""
-        stamp = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S") if now else ""
+        stamp = datetime.fromtimestamp(now, tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC") if now else ""
         seen: set[str] = set()
         unique: list[tuple[str, str]] = []
         for ip, reason in entries:

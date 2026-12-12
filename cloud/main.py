@@ -9,7 +9,7 @@ them through the real NetGuard rules, risk score and responder; the results are 
   GET  /api/catalog  attack types and the rule limits from config.yaml
   GET  /api/run/{id} one launch again, with its timeline (the page replays launches made by curl)
   GET  /api/analysis what the stored data says: per attack type, port, target, attacker
-  POST /api/unblock  remove one block      POST /api/reset  empty the lab
+  POST /api/unblock  remove one block (admin token)   POST /api/reset  empty the lab (admin token)
 
 A function keeps nothing in memory between requests, so risk scores and blocks live in the
 database (schema.sql) and are loaded before each launch.
@@ -17,15 +17,17 @@ database (schema.sql) and are loaded before each launch.
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import random
 import time
 import uuid
 from pathlib import Path
+from typing import Annotated
 
 import sim
-from fastapi import Body, FastAPI, HTTPException, Response
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Response
 from sqlalchemy import create_engine, text
 
 from netguard.config import load_config
@@ -62,6 +64,21 @@ def rows(conn, sql: str, **p) -> list[dict]:
 
 
 app = FastAPI(title="NetGuard attack lab", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def require_admin(
+    x_netguard_admin_token: Annotated[str | None, Header()] = None,
+) -> None:
+    """Guard destructive lab actions; simulated launches and reads stay public.
+
+    The token comes only from the deployment environment. When it is unset, reset and
+    unblock fail closed instead of letting any visitor alter the shared demo data.
+    """
+    expected = os.environ.get("NETGUARD_LAB_ADMIN_TOKEN")
+    if not expected:
+        raise HTTPException(503, "Lab admin actions are disabled: NETGUARD_LAB_ADMIN_TOKEN is not set.")
+    if not x_netguard_admin_token or not hmac.compare_digest(x_netguard_admin_token, expected):
+        raise HTTPException(403, "A valid lab admin token is required for this action.")
 
 
 def _expire(conn, now: float) -> None:
@@ -129,7 +146,8 @@ def state(resp: Response):
 
 
 @app.post("/api/attack")
-def attack(resp: Response, body: dict = Body(default={})):
+def attack(resp: Response, body: Annotated[dict | None, Body()] = None):
+    body = body or {}
     resp.headers["Cache-Control"] = "no-store"
     kind = str(body.get("type") or "")
     if kind not in sim.GENERATORS:
@@ -376,8 +394,9 @@ def analysis(resp: Response):
             "advice": _advice(kinds, ports, attackers)}
 
 
-@app.post("/api/unblock")
-def unblock(body: dict = Body(default={})):
+@app.post("/api/unblock", dependencies=[Depends(require_admin)])
+def unblock(body: Annotated[dict | None, Body()] = None):
+    body = body or {}
     key = str(body.get("key") or "")
     now = time.time()
     with engine().begin() as c:
@@ -389,7 +408,7 @@ def unblock(body: dict = Body(default={})):
     return {"ok": True, "key": key}
 
 
-@app.post("/api/reset")
+@app.post("/api/reset", dependencies=[Depends(require_admin)])
 def reset():
     """Empty the lab: every alert, block, score, run and traffic row."""
     with engine().begin() as c:

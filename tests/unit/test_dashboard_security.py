@@ -28,3 +28,22 @@ def test_dashboard_blocked_tab_controls_exist() -> None:
     ):
         assert f'id="{elem_id}"' in html
         assert elem_id in app_js
+
+
+def test_cloud_live_view_is_labelled_simulated_with_loading_placeholders() -> None:
+    root = Path(__file__).resolve().parents[2]
+    html = (root / "cloud" / "public" / "index.html").read_text(encoding="utf-8")
+    assert "Simulated generated packets — no live capture" in html
+    assert html.count("Loading…") >= 10
+    for topology in (root / "cloud" / "public" / "topology.js", root / "dashboard" / "topology.js"):
+        text = topology.read_text(encoding="utf-8")
+        assert 'display: "none", "aria-hidden": "true"' in text
+        assert 'blocked ? ", blocked" : ""' in text
+
+
+def test_committed_config_has_no_database_credential(monkeypatch) -> None:
+    from netguard.config import load_config
+
+    monkeypatch.delenv("NETGUARD_DB_URL", raising=False)
+    root = Path(__file__).resolve().parents[2]
+    assert load_config(root / "config.yaml").db_url.startswith("sqlite:")

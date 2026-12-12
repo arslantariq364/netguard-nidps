@@ -33,7 +33,7 @@
     <div class="head">
       <div>
         <h1>Launch an <em>attack</em></h1>
-        <p>Send live packets from the Docker lab hosts through your machine (Host Router + NetGuard). Nothing is pre-recorded — watch every packet travel and get blocked in real time.</p>
+        <p>The launcher generates packet summaries in memory and streams them through NetGuard; it does not capture from Docker hosts or a network card. Docker-lab and network-card capture are separate live modes.</p>
       </div>
       <button type="button" class="secondary" data-tab="live">Open live topology →</button>
     </div>
@@ -291,7 +291,7 @@
     </div>
 
     <ol class="pipeline">
-      <li><span class="n">1</span><h2>Capture</h2><p>Packets enter your Host Router across <code>ng-inet</code>, <code>ng-office</code>, and <code>ng-dmz</code> (or live from the Attack Launcher).</p></li>
+      <li><span class="n">1</span><h2>Capture</h2><p>In live modes packets are captured across <code>ng-inet</code>, <code>ng-office</code>, and <code>ng-dmz</code> or a network card; the Attack Launcher instead generates packet summaries in memory.</p></li>
       <li><span class="n">2</span><h2>Decode</h2><p>Each packet is decoded into L2/L3/L4/L7 metadata: MACs, IPs, ports, TCP flags, DNS query, and HTTP payload.</p></li>
       <li><span class="n">3</span><h2>Detect</h2><p>Nine sliding-window and signature rules inspect every ingress packet for scans, floods, brute force, ARP spoofing, SQLi/XSS, and DNS tunnelling.</p></li>
       <li><span class="n">4</span><h2>Score</h2><p>Each alert adds risk points (LOW 10, MEDIUM 25, HIGH 40, CRITICAL 70). Scores decay 5 pts/min automatically.</p></li>

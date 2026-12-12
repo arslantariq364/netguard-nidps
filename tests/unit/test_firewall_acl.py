@@ -10,7 +10,8 @@ from netguard.respond.responder import Responder
 def test_iptables_backend_prepends_wait_flag_and_checks_returncode(monkeypatch) -> None:
     calls: list[list[str]] = []
 
-    def fake_run(cmd, capture_output, text):
+    def fake_run(cmd, capture_output, text, timeout=None):
+        assert timeout == 5.0
         calls.append(cmd)
         rc = 0 if "-S" not in cmd else 1
         return types.SimpleNamespace(returncode=rc, stderr="rule missing\n")
@@ -78,6 +79,7 @@ def test_acl_generator_handles_invalid_ip_empty_list_and_custom_subnets() -> Non
 
     text = acl.full_config([("not-an-ip", "bad"), ("10.1.2.3", "internal"), ("198.51.100.50", "scan")], now=1700000000.0)
     assert "1 blocked host(s)" in text
+    assert "2023-11-14 22:13:20 UTC" in text
     assert "deny ip host 198.51.100.50 any" in text
     assert "deny ip host not-an-ip any" not in text
     assert "deny ip host 10.1.2.3 any" not in text

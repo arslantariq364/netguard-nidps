@@ -48,9 +48,9 @@ This guide documents the technical competencies, coding conventions, developer p
 ## 4. Playbook C — Quality, Lint & Evaluation Gates
 
 ### CI Pipeline (`.github/workflows/ci.yml`)
-1. `ruff check netguard tests tools lab` (line length `110`, target `py311`).
+1. `ruff check netguard tests tools lab cloud` (line length `110`, target `py311`).
 2. `shellcheck -S warning lab/*.sh lab/attacks/*.sh run_demo.sh run_live.sh`.
-3. `pytest -q` (SQLite backend, `207` tests covering decoder, windowing, rules, hardening, local mode, topology, launcher, cloud sim, lab consistency, attack scripts, responder, pipeline, API, WS, and test-matrix runner).
+3. `pytest -q` (SQLite backend, tests covering decoder, windowing, rules, hardening, local mode, topology, launcher, cloud sim, lab consistency, attack scripts, responder, pipeline, API, WS, and test-matrix runner).
 4. Normal-traffic zero-alert check (`NETGUARD_DB_URL=sqlite:// python -m netguard replay -q tests/pcaps/normal.pcap` → `0 alerts`).
 5. `test-postgres`: runs `tests/unit/test_pipeline.py` against `postgres:16-alpine` via `NETGUARD_TEST_PG_URL`.
 

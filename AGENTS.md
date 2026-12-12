@@ -87,8 +87,8 @@ An AI modifying this codebase **must preserve** these invariants:
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 
-# 2. Lint (Python + shell scripts) & full test suite (207 tests, runs without root/Docker)
-.venv/bin/ruff check netguard tests tools lab
+# 2. Lint (Python + shell scripts) & full test suite (runs without root/Docker; exact count in results/verified-results.md)
+.venv/bin/ruff check netguard tests tools lab cloud
 shellcheck -S warning lab/*.sh lab/attacks/*.sh run_demo.sh run_live.sh
 .venv/bin/pytest -q
 
@@ -114,12 +114,12 @@ cd .. && sudo .venv/bin/python -m netguard run
 
 ---
 
-## 6. Project Completion Status (As of 2026-12-10)
+## 6. Project Completion Status (As of 2026-12-12)
 
-- **Completed & Verified (`207 passed`, `ruff` clean, `0` false alarms on `normal.pcap`):**
-  - Full Python pipeline (`capture`, `decoder`, hardened `detect` with 9 rules, `respond`, `api`, `db`), live Host-as-Router `topology.py` + interactive `launcher.py`, redesigned 5-tab `dashboard/`, Vercel + Neon `cloud/` lab, `lab/` Docker + attack scripts, `packet-tracer/configs/*.txt`, 207 unit/integration tests, and synthetic + real-tool pcaps.
+- **Completed & Verified (full suite passing on 2026-12-12 — see `results/verified-results.md` for the exact count — `ruff` clean including `cloud/`, `0` alerts on `normal.pcap`):**
+  - Full Python pipeline (`capture`, `decoder`, hardened `detect` with 9 rules, `respond`, `api`, `db`), live Host-as-Router `topology.py` + interactive `launcher.py`, redesigned 5-tab `dashboard/`, Vercel + Neon `cloud/` lab, `lab/` Docker + attack scripts, `packet-tracer/configs/*.txt`, unit/integration tests, and synthetic + real-tool pcaps.
   - Note: `.github/CODEOWNERS` includes `@ranahamza16` for `/netguard/respond/` and `/netguard/api/` (merged via PR #7).
 - **Pending Team Deliverables (Outside Mac Sandbox):**
   - `packet-tracer/netguard.pkt` binary file to be built in Packet Tracer 8 (Hashir) and tested with `R2` ACLs.
-  - First live `sudo` run + `lab/run_test_matrix.py` measurements in `results/` on the Ubuntu Linux demo laptop (Umair + team).
+  - First live `sudo` run + `lab/run_test_matrix.py` live measurements on the Ubuntu Linux demo laptop (Umair + team). `results/verified-results.md` covers only replay, local dashboard, and simulated Vercel evidence.
   - Final consolidated project report & presentation slides.

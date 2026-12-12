@@ -545,10 +545,10 @@
       badge.append(badgeRect, badgeText);
 
       // BLOCKED pill (top-left)
-      const blockedPill = svgEl("g", { opacity: 0 });
+      const blockedPill = svgEl("g", { opacity: 0, display: "none", "aria-hidden": "true" });
       blockedPill.append(
-        svgEl("rect", { x: pos.x - halfW, y: pos.y - halfH - 11, width: 64, height: 18, rx: 9, fill: "#c5282c" }),
-        svgEl("text", { x: pos.x - halfW + 32, y: pos.y - halfH + 1, fill: "#ffffff", "font-size": 8.8, "font-weight": 700, "text-anchor": "middle" }, "BLOCKED"),
+        svgEl("rect", { x: pos.x - halfW, y: pos.y - halfH - 20, width: 64, height: 18, rx: 9, fill: "#c5282c" }),
+        svgEl("text", { x: pos.x - halfW + 32, y: pos.y - halfH - 8, fill: "#ffffff", "font-size": 8.8, "font-weight": 700, "text-anchor": "middle" }, "BLOCKED"),
       );
 
       g.append(ring, card, iconBg, icon, nameText, ipText, subText, badge, blockedPill);
@@ -1009,6 +1009,10 @@
         }
 
         ui.blockedPill.setAttribute("opacity", blocked ? "1" : "0");
+        ui.blockedPill.setAttribute("display", blocked ? "inline" : "none");
+        ui.blockedPill.setAttribute("aria-hidden", blocked ? "false" : "true");
+        ui.g.setAttribute("aria-label",
+          `Inspect ${ui.pos.label} (${ui.pos.ip})${blocked ? ", blocked" : ""}`);
         if (totalPps > 0) {
           const label = `${totalPps} pps`;
           const bw = Math.max(54, label.length * 6.2 + 14);
