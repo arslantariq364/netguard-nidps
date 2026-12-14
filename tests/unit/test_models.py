@@ -1,130 +1,108 @@
-"""Contract tests for the typed models in ``netguard.models``.
+"""Contract tests for ``netguard.models``.
 
-These cover the producer/consumer boundary between capture, the
-rule engine, persistence and the dashboard: the enum wire values,
-the JSON alert payload, default mutable-state isolation and the
-immutability of captured packet metadata.
+PacketSummary, Alert and the block-key helpers are the boundary
+between capture, detection, response, persistence and the
+dashboard, so their wire values and payload shape are pinned here.
 """
 
 from __future__ import annotations
 
-import dataclasses
-
 import pytest
 
 from netguard.models import (
+    SEVERITY_POINTS,
     Alert,
-    PacketInfo,
-    Protocol,
-    RuleMatch,
-    RuleName,
+    PacketSummary,
     Severity,
+    event,
+    ip_key,
+    mac_key,
+    split_key,
 )
 
 
-def test_protocol_values_are_wire_stable() -> None:
-    assert Protocol.TCP == "tcp"
-    assert Protocol.UDP == "udp"
-    assert Protocol.ICMP == "icmp"
-    assert Protocol.ARP == "arp"
-    assert Protocol.OTHER == "other"
-
-
-def test_severity_values_are_wire_stable() -> None:
-    assert {s.value for s in Severity} == {
-        "info",
-        "low",
-        "medium",
-        "high",
-        "critical",
-    }
-
-
-def test_rule_names_are_unique() -> None:
-    values = [rule.value for rule in RuleName]
-    assert len(values) == len(set(values))
-
-
-def test_alert_defaults_are_isolated_between_instances() -> None:
-    first = Alert(
-        rule=RuleName.PORT_SCAN,
-        src_ip="192.0.2.1",
-        dst_ip="198.51.100.1",
-        description="scan",
-    )
-    second = Alert(
-        rule=RuleName.PORT_SCAN,
-        src_ip="192.0.2.2",
-        dst_ip="198.51.100.1",
-        description="scan",
-    )
-    first.metadata["ports"] = 20
-    assert second.metadata == {}
-
-
-def test_alert_payload_shape() -> None:
-    alert = Alert(
-        rule=RuleName.SYN_FLOOD,
-        src_ip="192.0.2.1",
-        dst_ip="198.51.100.1",
-        description="flood",
+def _alert() -> Alert:
+    return Alert(
+        ts=0.0,
+        rule_id="port_scan",
+        attack="Port scan",
+        layer="L4",
         severity=Severity.HIGH,
-        protocol=Protocol.TCP,
-        dst_port=80,
-    )
-    payload = alert.as_dict()
-    assert payload["rule"] == "syn_flood"
-    assert payload["severity"] == "high"
-    assert payload["protocol"] == "tcp"
-    assert payload["dst_port"] == 80
-    assert payload["blocked"] is False
-    assert payload["timestamp"].endswith("+00:00")
-
-
-def test_alert_rejects_invalid_ip() -> None:
-    with pytest.raises(ValueError, match="invalid IP address"):
-        Alert(
-            rule=RuleName.PORT_SCAN,
-            src_ip="not-an-ip",
-            dst_ip="198.51.100.1",
-            description="scan",
-        )
-
-
-def test_alert_rejects_out_of_range_port() -> None:
-    with pytest.raises(ValueError, match="invalid dst_port"):
-        Alert(
-            rule=RuleName.PORT_SCAN,
-            src_ip="192.0.2.1",
-            dst_ip="198.51.100.1",
-            description="scan",
-            dst_port=70_000,
-        )
-
-
-def test_packet_info_is_frozen() -> None:
-    packet = PacketInfo(
-        timestamp=0.0,
         src_ip="192.0.2.1",
         dst_ip="198.51.100.1",
-        protocol=Protocol.TCP,
+        evidence="20 ports in 5s",
+        block_key=ip_key("192.0.2.1"),
     )
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        packet.src_ip = "192.0.2.9"  # type: ignore[misc]
 
 
-def test_packet_info_payload_includes_tcp_flags() -> None:
-    packet = PacketInfo(
-        timestamp=0.0,
-        src_ip="192.0.2.1",
-        dst_ip="198.51.100.1",
-        protocol=Protocol.TCP,
-        tcp_flags=frozenset({"S"}),
+def test_severity_values_and_points() -> None:
+    assert [s.value for s in Severity] == ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    assert SEVERITY_POINTS[Severity.LOW] == 10
+    assert SEVERITY_POINTS[Severity.CRITICAL] == 70
+    points = [SEVERITY_POINTS[s] for s in Severity]
+    assert points == sorted(points)
+
+
+def test_alert_ids_are_unique() -> None:
+    assert _alert().id != _alert().id
+
+
+def test_alert_to_dict_payload() -> None:
+    payload = _alert().to_dict()
+    assert payload["rule_id"] == "port_scan"
+    assert payload["severity"] == "HIGH"
+    assert payload["block_key"] == "ip:192.0.2.1"
+    assert payload["action"] == "ALERT"
+    assert payload["risk_score"] == 0
+    assert "T" in payload["time"]
+
+
+def test_packet_flags_strip_ecn_bits() -> None:
+    packet = PacketSummary(ts=0.0, length=60, proto="TCP", tcp_flags="SEC")
+    assert packet.flags == "S"
+    assert PacketSummary(ts=0.0, length=60, proto="TCP").flags == ""
+
+
+def test_packet_describe_tcp() -> None:
+    packet = PacketSummary(
+        ts=0.0,
+        length=60,
+        proto="TCP",
+        src_ip="10.0.0.5",
+        dst_ip="93.184.216.34",
+        sport=51234,
+        dport=443,
+        tcp_flags="S",
     )
-    assert packet.as_dict()["tcp_flags"] == ["S"]
+    assert packet.describe() == "TCP 10.0.0.5:51234 -> 93.184.216.34:443 [S] 60 B"
 
 
-def test_rule_match_is_a_lightweight_pair() -> None:
-    match = RuleMatch(rule=RuleName.DNS_TUNNELING, description="long query")
-    assert match.rule is RuleName.DNS_TUNNELING
-    assert match.description == "long query"
+def test_packet_describe_arp_reply() -> None:
+    packet = PacketSummary(
+        ts=0.0,
+        length=42,
+        proto="ARP",
+        arp_op=2,
+        arp_psrc="10.0.0.1",
+        arp_hwsrc="aa:bb:cc:dd:ee:ff",
+        arp_pdst="10.0.0.5",
+    )
+    assert packet.describe() == (
+        "ARP reply: 10.0.0.1 is at aa:bb:cc:dd:ee:ff (asking for 10.0.0.5)"
+    )
+
+
+def test_block_key_round_trip() -> None:
+    assert split_key(ip_key("192.0.2.1")) == ("ip", "192.0.2.1")
+    assert mac_key("AA:BB:CC:DD:EE:FF") == "mac:aa:bb:cc:dd:ee:ff"
+    assert split_key("mac:aa:bb:cc:dd:ee:ff") == ("mac", "aa:bb:cc:dd:ee:ff")
+
+
+@pytest.mark.parametrize("bad", ["", "ip:", "host:example", "192.0.2.1"])
+def test_split_key_rejects_bad_keys(bad: str) -> None:
+    with pytest.raises(ValueError, match="bad block key"):
+        split_key(bad)
+
+
+def test_event_envelope() -> None:
+    assert event("alert", {"id": "1"}) == {"type": "alert", "data": {"id": "1"}}
